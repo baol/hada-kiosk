@@ -802,7 +802,7 @@ mod tests {
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 63, "{ids:?}");
+        assert_eq!(ids.len(), 64, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

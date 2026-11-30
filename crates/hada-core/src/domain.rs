@@ -295,7 +295,9 @@ pub struct SliderSpec {
     pub max: f64,
     pub step: f64,
     pub value: f64,
-    pub unit: &'static str,
+    /// Shown after the value on the slider. `"%"` means the label is the position
+    /// in the range as a percentage, whatever the range (a 0–1 volume shows 35 %).
+    pub unit: std::borrow::Cow<'static, str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,13 +335,24 @@ pub fn primary_control(entity_id: &str, st: Option<&EntityState>) -> Control {
 }
 
 fn number_slider(st: &EntityState) -> SliderSpec {
+    let min = st.attr_f64("min").unwrap_or(0.0);
+    let max = st.attr_f64("max").unwrap_or(100.0);
+    // A number without a unit over 0–1 or 0–100 is a level (a volume, say): show it
+    // as a percentage, as for a media player's volume.
+    let unit = match st.unit() {
+        Some("%") => "%".into(),
+        Some(u) if u.starts_with('°') => u.to_string().into(),
+        Some(u) => format!(" {u}").into(),
+        None if min == 0.0 && (max == 1.0 || max == 100.0) => "%".into(),
+        None => "".into(),
+    };
     SliderSpec {
         kind: SliderKind::Number,
-        min: st.attr_f64("min").unwrap_or(0.0),
-        max: st.attr_f64("max").unwrap_or(100.0),
+        min,
+        max,
         step: st.attr_f64("step").unwrap_or(1.0),
         value: st.numeric_state().unwrap_or(0.0),
-        unit: "",
+        unit,
     }
 }
 
@@ -357,7 +370,7 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
             value: st
                 .and_then(|s| s.attr_f64("current_position"))
                 .unwrap_or(0.0),
-            unit: "%",
+            unit: "%".into(),
         }),
         Feature::CoverTiltPosition => Control::Slider(SliderSpec {
             kind: SliderKind::CoverTilt,
@@ -367,7 +380,7 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
             value: st
                 .and_then(|s| s.attr_f64("current_tilt_position"))
                 .unwrap_or(0.0),
-            unit: "%",
+            unit: "%".into(),
         }),
         Feature::LightBrightness => Control::Slider(SliderSpec {
             kind: SliderKind::BrightnessPct,
@@ -379,7 +392,7 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                 .and_then(|s| s.attr_f64("brightness"))
                 .map(|b| (b * 100.0 / 255.0).round())
                 .unwrap_or(0.0),
-            unit: "%",
+            unit: "%".into(),
         }),
         Feature::FanSpeed => Control::Slider(SliderSpec {
             kind: SliderKind::FanPercentage,
@@ -393,7 +406,7 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                 .filter(|s| s.state == "on")
                 .and_then(|s| s.attr_f64("percentage"))
                 .unwrap_or(0.0),
-            unit: "%",
+            unit: "%".into(),
         }),
         Feature::NumericInput => st
             .map(|s| Control::Slider(number_slider(s)))
@@ -406,7 +419,7 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                 .and_then(|s| s.attr_f64("target_temp_step"))
                 .unwrap_or(0.5),
             value: st.and_then(|s| s.attr_f64("temperature")).unwrap_or(20.0),
-            unit: "°",
+            unit: "°".into(),
         }),
         Feature::UpdateActions => {
             if st.is_some_and(|s| s.state == "on") {
@@ -422,7 +435,7 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                 max: 100.0,
                 step: 1.0,
                 value: (s.attr_f64("volume_level").unwrap_or(0.0) * 100.0).round(),
-                unit: "%",
+                unit: "%".into(),
             }),
             _ => Control::None,
         },
@@ -583,5 +596,27 @@ mod tests {
             Control::None
         );
         assert_eq!(feature_control("media_player.tv", &f, None), Control::None);
+    }
+
+    #[test]
+    fn number_slider_units() {
+        let unit_of = |min: f64, max: f64, unit: Option<&str>| {
+            let mut st = EntityState::new("0.35")
+                .with_attr("min", json!(min))
+                .with_attr("max", json!(max));
+            if let Some(u) = unit {
+                st = st.with_attr("unit_of_measurement", json!(u));
+            }
+            match primary_control("number.radio_volume", Some(&st)) {
+                Control::Slider(s) => s.unit.into_owned(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(unit_of(0.0, 1.0, None), "%", "a unitless 0–1 level");
+        assert_eq!(unit_of(0.0, 100.0, None), "%", "a unitless 0–100 level");
+        assert_eq!(unit_of(0.0, 30.0, None), "");
+        assert_eq!(unit_of(0.0, 100.0, Some("%")), "%");
+        assert_eq!(unit_of(-80.0, 18.0, Some("dB")), " dB");
+        assert_eq!(unit_of(5.0, 30.0, Some("°C")), "°C");
     }
 }

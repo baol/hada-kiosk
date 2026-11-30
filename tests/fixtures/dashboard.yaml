@@ -210,6 +210,10 @@ views:
         entity: media_player.av_receiver
         features:
           - type: media-player-volume-slider
+      - type: tile
+        entity: number.web_radio_volume
+        features:
+          - type: numeric-input
   - title: Kiosk
     path: kiosk
     icon: mdi:tablet-dashboard

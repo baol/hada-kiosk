@@ -1428,7 +1428,7 @@ pub fn fill_row(
         row.min = sl.min as f32;
         row.max = sl.max as f32;
         row.step = sl.step as f32;
-        row.unit = sl.unit.into();
+        row.unit = sl.unit.as_ref().into();
     }
 }
 
@@ -1451,7 +1451,7 @@ pub fn fill_feature(
         f.min = sl.min as f32;
         f.max = sl.max as f32;
         f.step = sl.step as f32;
-        f.unit = sl.unit.into();
+        f.unit = sl.unit.as_ref().into();
     }
     if let Feature::Button { action_name } = feature {
         f.label = action_name.as_deref().unwrap_or("").into();
