@@ -84,7 +84,7 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                 let ids = m["entity_ids"].as_array().unwrap();
                 assert_eq!(
                     ids.len(),
-                    63,
+                    64,
                     "subscribes exactly to the dashboard's entities"
                 );
                 assert!(ids.contains(&json!("switch.table_lamp")));

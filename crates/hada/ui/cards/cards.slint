@@ -178,8 +178,8 @@ component FeatureRow {
             // a handle instead of the number (the state text has the position).
             inverted: root.feature.slider-kind == SliderKind.cover-position;
             color: root.feature.slider-kind == SliderKind.cover-position ? Theme.cover : Theme.primary;
-            // Cover position and media volume (as in HA): a handle, no number.
-            show-value: root.feature.slider-kind != SliderKind.cover-position && root.feature.slider-kind != SliderKind.volume;
+            // Cover position (as in HA): a handle, no number.
+            show-value: root.feature.slider-kind != SliderKind.cover-position;
             changed(v) => { Actions.slider(root.feature.entity-id, root.feature.slider-kind, v, root.card-id); }
         }
         if root.feature.kind == ControlKind.slider && root.feature.can-mute: IconButton {

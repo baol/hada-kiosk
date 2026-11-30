@@ -127,6 +127,7 @@ export component ValueSlider {
     property <float> shown: root.dragging ? root.drag-value : root.value;
     property <float> value-frac: root.maximum > root.minimum ? clamp((root.shown - root.minimum) / (root.maximum - root.minimum), 0, 1) : 0;
     property <float> frac: root.inverted ? 1 - root.value-frac : root.value-frac;
+    property <int> decimals: root.step <= 0 || root.step >= 1 ? 0 : root.step >= 0.1 ? 1 : root.step >= 0.01 ? 2 : 3;
 
     function value-at(x: length) -> float {
         let f = clamp(x / root.width, 0, 1);
@@ -158,8 +159,10 @@ export component ValueSlider {
                 background: #ffffff;
             }
         }
+        // "%" shows the position in the range (a 0–1 volume reads 35%); any other
+        // unit follows the value, with as many decimals as the step has.
         if root.show-value: Text {
-            text: round(root.shown) + root.unit;
+            text: root.unit == "%" ? round(root.value-frac * 100) + "%" : root.shown.to-fixed(root.decimals) + root.unit;
             color: Theme.text;
             font-size: Theme.font-s;
             font-weight: 600;

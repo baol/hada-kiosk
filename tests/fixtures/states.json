@@ -158,6 +158,19 @@
    "lc": 1794207600.0,
    "s": "off"
   },
+  "number.web_radio_volume": {
+   "a": {
+    "friendly_name": "Web radio volume",
+    "icon": "mdi:radio",
+    "max": 1,
+    "min": 0,
+    "mode": "slider",
+    "step": 0.01
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "0.35"
+  },
   "person.alex": {
    "a": {
     "friendly_name": "Alex"
