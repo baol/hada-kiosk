@@ -6,6 +6,7 @@
 //! it displays.
 
 use crate::lovelace::{Segment, Severity};
+use crate::visibility::{self, Condition};
 pub use crate::weather::{ForecastType, WeatherDisplay};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -45,6 +46,8 @@ pub struct Section {
     pub title: Option<String>,
     pub column_span: u32,
     pub cards: Vec<CardNode>,
+    /// `visibility`: the section is shown only while all of these are met.
+    pub visibility: Vec<Condition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,6 +100,9 @@ pub struct CardNode {
     pub grid: GridOpts,
     /// Original `type` string, for diagnostics and placeholders.
     pub raw_type: String,
+    /// `visibility` (and a `conditional` card's `conditions`): the card is
+    /// shown only while all of these are met.
+    pub visibility: Vec<Condition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,6 +149,15 @@ pub enum CardKind {
     },
     Markdown {
         lines: Vec<MarkdownLine>,
+    },
+    /// `heading` card: a section title or subtitle, an icon and entity badges.
+    Heading {
+        text: String,
+        /// `heading_style: subtitle` (smaller, dimmer) instead of `title`.
+        subtitle: bool,
+        icon: Option<String>,
+        badges: Vec<EntityRef>,
+        action: Option<ActionSpec>,
     },
     Button {
         entity: Option<EntityRef>,
@@ -297,13 +312,66 @@ impl Dashboard {
                 Layout::Masonry(cards) | Layout::Panel(cards) => {
                     cards.iter().for_each(|c| c.collect_entities(&mut out))
                 }
-                Layout::Sections { sections, .. } => sections
-                    .iter()
-                    .flat_map(|s| s.cards.iter())
-                    .for_each(|c| c.collect_entities(&mut out)),
+                Layout::Sections { sections, .. } => {
+                    for s in sections {
+                        s.visibility
+                            .iter()
+                            .for_each(|c| c.collect_entities(&mut out));
+                        s.cards.iter().for_each(|c| c.collect_entities(&mut out));
+                    }
+                }
             }
         }
         out
+    }
+
+    /// Every card's and section's `visibility` list, in a fixed order.
+    fn for_each_visibility(&self, f: &mut impl FnMut(&[Condition])) {
+        fn card(c: &CardNode, f: &mut impl FnMut(&[Condition])) {
+            if !c.visibility.is_empty() {
+                f(&c.visibility);
+            }
+            if let CardKind::Grid { cards, .. } = &c.kind {
+                cards.iter().for_each(|c| card(c, f));
+            }
+        }
+        for v in &self.views {
+            match &v.layout {
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| card(c, f))
+                }
+                Layout::Sections { sections, .. } => {
+                    for s in sections {
+                        if !s.visibility.is_empty() {
+                            f(&s.visibility);
+                        }
+                        s.cards.iter().for_each(|c| card(c, f));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Which conditional cards and sections are shown now. The UI is rebuilt
+    /// when this changes (a state or the window width moved one of them).
+    pub fn visibility_signature(&self, ctx: &visibility::Context<'_>) -> Vec<bool> {
+        let mut out = Vec::new();
+        self.for_each_visibility(&mut |cs| out.push(visibility::all_met(cs, ctx)));
+        out
+    }
+
+    /// Entities that visibility conditions read.
+    pub fn visibility_entities(&self) -> BTreeSet<Arc<str>> {
+        let mut out = BTreeSet::new();
+        self.for_each_visibility(&mut |cs| cs.iter().for_each(|c| c.collect_entities(&mut out)));
+        out
+    }
+
+    /// Whether any visibility condition depends on the window width.
+    pub fn visibility_uses_screen(&self) -> bool {
+        let mut any = false;
+        self.for_each_visibility(&mut |cs| any |= cs.iter().any(Condition::uses_screen));
+        any
     }
 
     /// Find a view by `path` or (case-insensitive) title; falls back to index.
@@ -321,6 +389,7 @@ impl Dashboard {
 
 impl CardNode {
     pub fn collect_entities(&self, out: &mut BTreeSet<Arc<str>>) {
+        self.visibility.iter().for_each(|c| c.collect_entities(out));
         match &self.kind {
             CardKind::Tile { entity, .. }
             | CardKind::Sensor { entity, .. }
@@ -371,6 +440,9 @@ impl CardNode {
                     out.insert(e.entity_id.clone());
                 }
             }
+            CardKind::Heading { badges, .. } => badges.iter().for_each(|e| {
+                out.insert(e.entity_id.clone());
+            }),
             CardKind::Button { entity: None, .. } | CardKind::Markdown { .. } => {}
         }
     }
@@ -406,6 +478,7 @@ impl CardNode {
             CardKind::Media { .. } => 4,
             CardKind::CoverWall { .. } => 8,
             CardKind::Picture { .. } => 5,
+            CardKind::Heading { .. } => 1,
             CardKind::Map { aspect, .. } => (6.0 * aspect).round().max(2.0) as u32,
             CardKind::Unsupported { .. } => 2,
         }

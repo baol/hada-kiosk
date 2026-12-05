@@ -84,6 +84,7 @@ export struct WallTile {
 // 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map),
 // 13 cover wall (tiles; subtitle = count; detail = empty-state text; min = minimum tile width)
 // 14 picture (artwork = the image, aspect = its height / width; rows[0].active = has a tap action)
+// 15 heading (rows[0] = text and icon, tappable = has a tap action; rows[1..] = entity badges)
 export struct LeafCard {
     kind: int,
     raw-type: string,
@@ -132,6 +133,9 @@ export struct LeafCard {
     span: int,              // columns of 12 in a section
     grid-row: int,          // position inside a grid card
     grid-col: int,
+    heading-subtitle: bool, // heading: the smaller subtitle style
+    grid-colspan: int,      // cells of a flattened grid (nested grids and stacks)
+    grid-rowspan: int,
 }
 
 export struct CardData {

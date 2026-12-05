@@ -3,6 +3,7 @@
 use crate::domain;
 use crate::lovelace::*;
 use crate::model::*;
+use crate::visibility;
 
 /// Section grids in Home Assistant are 12 columns wide.
 pub const SECTION_COLUMNS: u32 = 12;
@@ -37,6 +38,7 @@ fn normalise_view(v: &ViewConfig, index: usize) -> View {
                     title: s.title.clone(),
                     column_span: s.column_span.unwrap_or(1).max(1),
                     cards: s.cards.iter().map(card).collect(),
+                    visibility: visibility::parse_list(s.visibility.as_ref(), None),
                 })
                 .collect(),
         }
@@ -173,6 +175,22 @@ fn grid_opts(c: &CardConfig, default_columns: u32, default_rows: Option<u32>) ->
 }
 
 pub fn card(c: &CardConfig) -> CardNode {
+    let own = visibility::parse_list(c.extra.get("visibility"), None);
+    if c.card_type == "conditional" {
+        // The card inside, shown while the conditions (and the card's own
+        // visibility) are met.
+        let inner = c
+            .extra
+            .get("card")
+            .and_then(|v| serde_json::from_value::<CardConfig>(v.clone()).ok());
+        if let Some(inner) = inner {
+            let mut node = card(&inner);
+            node.visibility.extend(own);
+            node.visibility
+                .extend(visibility::parse_list(c.extra.get("conditions"), None));
+            return node;
+        }
+    }
     let raw_type = c.card_type.clone();
     let (kind, grid) = match c.card_type.as_str() {
         "tile" => {
@@ -278,6 +296,52 @@ pub fn card(c: &CardConfig) -> CardNode {
             },
             grid_opts(c, SECTION_COLUMNS, None),
         ),
+        "vertical-stack" | "horizontal-stack" => {
+            let cards: Vec<CardNode> = c.cards.iter().map(card).collect();
+            let columns = if c.card_type == "vertical-stack" {
+                1
+            } else {
+                cards.len().max(1) as u32
+            };
+            (
+                CardKind::Grid {
+                    columns,
+                    square: false,
+                    cards,
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
+        "heading" => {
+            let text = |k: &str| c.extra.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            let badges = match c.extra.get("badges") {
+                Some(serde_json::Value::Array(items)) => items
+                    .iter()
+                    .filter_map(|b| match b {
+                        serde_json::Value::String(id) => Some(EntityRef::new(id)),
+                        serde_json::Value::Object(o) => {
+                            o.get("entity").and_then(|e| e.as_str()).map(EntityRef::new)
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            (
+                CardKind::Heading {
+                    text: text("heading").unwrap_or_default(),
+                    subtitle: text("heading_style").as_deref() == Some("subtitle"),
+                    icon: c.icon.clone(),
+                    badges,
+                    action: c
+                        .tap_action
+                        .as_ref()
+                        .and_then(action)
+                        .filter(|a| !matches!(a, ActionSpec::MoreInfo | ActionSpec::None)),
+                },
+                grid_opts(c, SECTION_COLUMNS, Some(1)),
+            )
+        }
         "markdown" => (
             CardKind::Markdown {
                 lines: markdown_lines(c.content.as_deref().unwrap_or("")),
@@ -432,6 +496,7 @@ pub fn card(c: &CardConfig) -> CardNode {
         title: c.title.clone(),
         grid,
         raw_type,
+        visibility: own,
     }
 }
 
@@ -655,7 +720,7 @@ mod tests {
     #[test]
     fn views_and_layouts() {
         let d = dash();
-        assert_eq!(d.views.len(), 5);
+        assert_eq!(d.views.len(), 6);
         assert_eq!(d.views[0].title, "Home");
         assert_eq!(d.views[0].path, "0");
         assert!(matches!(d.views[0].layout, Layout::Masonry(_)));
@@ -881,6 +946,121 @@ views:
             }
         );
         assert!(matches!(cards[1].kind, CardKind::Unsupported { .. }));
+    }
+
+    #[test]
+    fn stacks_heading_and_visibility() {
+        use crate::visibility::Condition;
+        let yaml = r#"
+views:
+  - type: sections
+    sections:
+      - type: grid
+        visibility:
+          - condition: screen
+            media_query: "(min-width: 768px)"
+        cards:
+          - type: heading
+            heading: Living room
+            icon: mdi:sofa
+            badges:
+              - type: entity
+                entity: sensor.temp
+              - light.hall
+          - type: heading
+            heading: Lights
+            heading_style: subtitle
+          - type: vertical-stack
+            cards:
+              - type: tile
+                entity: light.a
+              - type: horizontal-stack
+                cards:
+                  - type: tile
+                    entity: light.b
+                  - type: tile
+                    entity: light.c
+          - type: conditional
+            conditions:
+              - entity: light.hall
+                state: "on"
+            card:
+              type: tile
+              entity: light.d
+              visibility:
+                - condition: numeric_state
+                  entity: sensor.temp
+                  above: 20
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Sections { sections, .. } = &d.views[0].layout else {
+            panic!()
+        };
+        let s = &sections[0];
+        assert!(
+            matches!(s.visibility[..], [Condition::Screen { min_width: Some(w), max_width: None }] if w == 768.0)
+        );
+        assert_eq!(
+            s.cards[0].kind,
+            CardKind::Heading {
+                text: "Living room".into(),
+                subtitle: false,
+                icon: Some("mdi:sofa".into()),
+                badges: vec![EntityRef::new("sensor.temp"), EntityRef::new("light.hall")],
+                action: None,
+            }
+        );
+        assert_eq!(s.cards[0].grid.columns, 12);
+        assert!(matches!(
+            s.cards[1].kind,
+            CardKind::Heading { subtitle: true, .. }
+        ));
+        let CardKind::Grid {
+            columns: 1,
+            square: false,
+            cards,
+        } = &s.cards[2].kind
+        else {
+            panic!("{:?}", s.cards[2].kind)
+        };
+        assert_eq!(cards.len(), 2);
+        assert!(
+            matches!(&cards[1].kind, CardKind::Grid { columns: 2, square: false, cards } if cards.len() == 2)
+        );
+        // The conditional card becomes its inner card, with both condition lists.
+        let cond = &s.cards[3];
+        assert_eq!(cond.raw_type, "tile");
+        assert_eq!(cond.visibility.len(), 2);
+        let ids = d.entity_ids();
+        for id in [
+            "light.a",
+            "light.b",
+            "light.c",
+            "light.d",
+            "light.hall",
+            "sensor.temp",
+        ] {
+            assert!(ids.contains(id), "{id}");
+        }
+        assert!(d.visibility_uses_screen());
+        assert_eq!(d.visibility_entities().len(), 2);
+
+        // The signature follows the states and the width: the UI rebuilds when it changes.
+        use crate::state::{EntityState, StateStore};
+        use crate::visibility::Context;
+        let mut store = StateStore::new();
+        store.insert("light.hall".into(), EntityState::new("on"));
+        store.insert("sensor.temp".into(), EntityState::new("25"));
+        let sig = |store: &StateStore, w: f32| {
+            d.visibility_signature(&Context {
+                store,
+                screen_width: w,
+            })
+        };
+        assert_eq!(sig(&store, 1024.0), vec![true, true]);
+        assert_eq!(sig(&store, 600.0), vec![false, true]);
+        store.insert("light.hall".into(), EntityState::new("off"));
+        assert_eq!(sig(&store, 1024.0), vec![true, false]);
     }
 
     #[test]

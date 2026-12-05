@@ -227,7 +227,7 @@ async fn full_session_against_mock_ha() {
         HaEvent::Dashboard(d) => d,
         _ => unreachable!(),
     };
-    assert_eq!(dashboard.views.len(), 5);
+    assert_eq!(dashboard.views.len(), 6);
     match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Icons(_))).await {
         HaEvent::Icons(r) => assert!(r.resources.contains_key("switch")),
         _ => unreachable!(),

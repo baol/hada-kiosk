@@ -65,6 +65,7 @@ pub struct SectionConfig {
     pub title: Option<String>,
     pub cards: Vec<CardConfig>,
     pub column_span: Option<u32>,
+    pub visibility: Option<Value>,
 }
 
 /// Flat union of the configuration keys of every card type we understand.
@@ -246,7 +247,7 @@ mod tests {
     fn parses_fixture() {
         let cfg = LovelaceConfig::from_yaml_str(FIXTURE).unwrap();
         assert_eq!(cfg.title.as_deref(), Some("Demo"));
-        assert_eq!(cfg.views.len(), 5);
+        assert_eq!(cfg.views.len(), 6);
         let kiosk = &cfg.views[3];
         assert_eq!(kiosk.view_type.as_deref(), Some("sections"));
         assert_eq!(kiosk.sections.len(), 3);

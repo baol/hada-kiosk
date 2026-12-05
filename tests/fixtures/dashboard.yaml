@@ -301,4 +301,58 @@ views:
             title: Albums
             max_height: 640px
             filter: true
+  - title: Rooms
+    path: rooms
+    icon: mdi:sofa
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Living room
+            icon: mdi:sofa
+            badges:
+              - type: entity
+                entity: sensor.living_room_temperature
+              - type: entity
+                entity: switch.floor_lamp
+          - type: vertical-stack
+            cards:
+              - type: tile
+                entity: switch.floor_lamp
+              - type: horizontal-stack
+                cards:
+                  - type: tile
+                    entity: switch.desk_plug
+                  - type: tile
+                    entity: switch.coffee_machine
+          # Shown: the garden lights are on.
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: switch.garden_lights
+                state: "on"
+            card:
+              type: tile
+              entity: switch.garden_lights
+              name: Garden lights are on
+          # Hidden: the NAS is not that hot.
+          - type: tile
+            entity: sensor.nas_temperature
+            visibility:
+              - condition: numeric_state
+                entity: sensor.nas_temperature
+                above: 60
+      # Only in windows at least 1024 px wide.
+      - type: grid
+        visibility:
+          - condition: screen
+            media_query: "(min-width: 1024px)"
+        cards:
+          - type: heading
+            heading: Wide screens
+            heading_style: subtitle
+          - type: tile
+            entity: sensor.tablet_battery
 title: Demo

@@ -39,6 +39,13 @@ pub struct App {
     built: Option<Built>,
     views_model: Rc<VecModel<crate::ViewData>>,
     content_width: f32,
+    /// Window width (logical px), for `screen` visibility conditions.
+    screen_width: f32,
+    /// Which conditional cards and sections the current UI shows; a rebuild
+    /// follows when a state or the width changes it.
+    visibility: Vec<bool>,
+    visibility_entities: std::collections::BTreeSet<Arc<str>>,
+    visibility_screen: bool,
     initial_view: Option<String>,
     icon_cache_path: Option<std::path::PathBuf>,
     pub translations: Option<Translations>,
@@ -119,6 +126,10 @@ impl App {
             built: None,
             views_model,
             content_width: 900.0,
+            screen_width: 900.0,
+            visibility: Vec::new(),
+            visibility_entities: std::collections::BTreeSet::new(),
+            visibility_screen: false,
             initial_view,
             icon_cache_path,
             translations,
@@ -307,8 +318,13 @@ impl App {
             }
             HaEvent::Entities(ev) => {
                 let changed = self.store.apply(ev);
+                let mut visibility = false;
                 for id in changed {
+                    visibility |= self.visibility_entities.contains(&id);
                     self.refresh_entity(&id);
+                }
+                if visibility {
+                    self.check_visibility();
                 }
             }
             HaEvent::CallFailed { call, error } => {
@@ -337,6 +353,29 @@ impl App {
         self.rebuild();
     }
 
+    /// The window's width in logical px (what a browser's media queries see).
+    fn window_width(&self) -> Option<f32> {
+        let ui = self.ui()?;
+        let w = ui.window().size().width as f32 / ui.window().scale_factor().max(0.1);
+        (w > 0.0).then_some(w)
+    }
+
+    fn visibility_context(&self) -> hada_core::visibility::Context<'_> {
+        hada_core::visibility::Context {
+            store: &self.store,
+            screen_width: self.screen_width,
+        }
+    }
+
+    /// Rebuild when a conditional card or section should appear or disappear.
+    fn check_visibility(&mut self) {
+        let Some(d) = &self.dashboard else { return };
+        if d.visibility_signature(&self.visibility_context()) != self.visibility {
+            tracing::info!("visibility changed: rebuilding the dashboard");
+            self.rebuild();
+        }
+    }
+
     /// Width available to the content, read from the window itself (logical px).
     /// Mirrors `avail` in app.slint: full width in portrait, minus the side rail otherwise.
     fn window_avail(&self) -> Option<f32> {
@@ -358,6 +397,12 @@ impl App {
         if let Some(w) = self.window_avail() {
             self.content_width = w;
         }
+        if let Some(w) = self.window_width() {
+            self.screen_width = w;
+        }
+        self.visibility = d.visibility_signature(&self.visibility_context());
+        self.visibility_entities = d.visibility_entities();
+        self.visibility_screen = d.visibility_uses_screen();
         tracing::info!("layout for content width {} px", self.content_width);
         let built = build_ui::build(
             d,
@@ -367,6 +412,7 @@ impl App {
                 translations: self.translations.as_ref(),
                 locale: self.locale,
                 artworks: &self.artworks,
+                screen_width: self.screen_width,
             },
             self.content_width,
         );
@@ -462,8 +508,13 @@ impl App {
                 }
             }
         }
+        if let Some(w) = self.window_width() {
+            self.screen_width = w;
+        }
         if rebuild {
             self.rebuild();
+        } else if self.visibility_screen {
+            self.check_visibility();
         }
     }
 

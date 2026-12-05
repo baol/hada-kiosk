@@ -140,6 +140,7 @@ mod tests {
             },
             title: Some("CPU".into()),
             grid,
+            visibility: Vec::new(),
             raw_type: "gauge".into(),
         });
         cards.push(CardNode {
@@ -151,6 +152,7 @@ mod tests {
             },
             title: None,
             grid,
+            visibility: Vec::new(),
             raw_type: "button".into(),
         });
         cards.push(CardNode {
@@ -162,6 +164,7 @@ mod tests {
             },
             title: Some("Where".into()),
             grid,
+            visibility: Vec::new(),
             raw_type: "map".into(),
         });
         cards.push(CardNode {
@@ -170,6 +173,7 @@ mod tests {
             },
             title: None,
             grid,
+            visibility: Vec::new(),
             raw_type: "custom:apexcharts-card".into(),
         });
         d

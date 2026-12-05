@@ -31,6 +31,8 @@ F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 600x1024 --scroll 1150 --screenshot "$OUT/portrait-cover-wall.png"
 # A picture card showing an image entity (album art).
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 600x1024 --scroll 300 --screenshot "$OUT/picture-card.png"
+# Heading, nested stacks and visibility conditions (the wide-screen section shows in landscape).
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view rooms   --size 1024x600 --screenshot "$OUT/rooms.png"
 # The same portrait view in Italian, showing Home Assistant's own translations.
 "$BIN" "${F[@]}" --lang it --view kiosk   --size 600x1024 \
   --translations tests/fixtures/translations_it.json --screenshot "$OUT/portrait-kiosk-it.png"
