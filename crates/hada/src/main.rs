@@ -81,6 +81,12 @@ struct Cli {
     /// --screenshot: show the option list of this select, as if it had been tapped
     #[arg(long, hide = true)]
     open_select: Option<String>,
+    /// --screenshot: images standing in for cover-wall covers (each URL gets one of them)
+    #[arg(long, hide = true)]
+    covers: Option<PathBuf>,
+    /// --screenshot: scroll the view down by this many pixels
+    #[arg(long, hide = true, default_value_t = 0.0)]
+    scroll: f32,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -204,6 +210,8 @@ fn main() -> anyhow::Result<()> {
             forecast: cli.forecast.as_deref(),
             artwork: &cli.artwork,
             open_select: cli.open_select.as_deref(),
+            covers: cli.covers.as_deref(),
+            scroll: cli.scroll,
         };
         return screenshot(out, &cli.size, source, fixtures, view, &language);
     }
@@ -243,6 +251,8 @@ struct Fixtures<'a> {
     forecast: Option<&'a Path>,
     artwork: &'a [String],
     open_select: Option<&'a str>,
+    covers: Option<&'a Path>,
+    scroll: f32,
 }
 
 #[cfg(feature = "screenshot")]
@@ -262,6 +272,8 @@ fn screenshot(
         forecast,
         artwork,
         open_select,
+        covers,
+        scroll,
     } = fixtures;
     let (w, h) = size
         .split_once('x')
@@ -352,6 +364,39 @@ fn screenshot(
     }
     if let Some(id) = open_select {
         app.borrow_mut().open_select(id);
+    }
+    // Cover walls ask for the covers on screen once drawn: answer from --covers.
+    // Drawn once at the top and once scrolled, as a scroll on the device would.
+    headless::prerender(w, h)?;
+    if scroll != 0.0 {
+        ui.set_scroll_y(-scroll);
+        headless::prerender(w, h)?;
+    }
+    let queue = std::mem::take(&mut app.borrow_mut().cover_queue);
+    if let Some(dir) = covers {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .with_context(|| format!("reading {}", dir.display()))?
+            .filter_map(|e| Some(e.ok()?.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "png" || x == "jpg"))
+            .collect();
+        files.sort();
+        tracing::info!(
+            "serving {} cover requests from {} files",
+            queue.len(),
+            files.len()
+        );
+        if !files.is_empty() {
+            for url in queue {
+                // FNV-1a: the same URL always gets the same picture.
+                let hash = url.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+                    (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+                });
+                let bytes = std::fs::read(&files[(hash % files.len() as u64) as usize])?;
+                let art = hada_core::artwork::decode_sized(&bytes, hada_core::wall::THUMB_SIDE)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                app.borrow_mut().set_cover(url, Some(art));
+            }
+        }
     }
     ui.set_status_text("Demo".into());
     headless::render_png(w, h, &out)?;

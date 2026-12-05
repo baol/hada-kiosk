@@ -167,8 +167,19 @@ pub enum CardKind {
     Media {
         entity: EntityRef,
     },
-    /// A card type we do not render natively (map, …).
-    /// Entities are still listed so the UI can show their state.
+    /// `custom:apple-music-wall-card`: covers from a sensor's `items`; a tap
+    /// publishes the item to apple-music-mqtt's play topic.
+    CoverWall {
+        /// Sensor whose `items` attribute lists the covers.
+        entity: EntityRef,
+        /// Sensor whose `source_id` attribute is the id of the item playing.
+        now_playing: EntityRef,
+        topic: String,
+        /// Minimum tile width (logical px).
+        tile: u32,
+        /// Name and artist under the covers.
+        names: bool,
+    },
     Map {
         /// People, device trackers and zones with `latitude`/`longitude`.
         entities: Vec<EntityRef>,
@@ -328,6 +339,14 @@ impl CardNode {
                 out.insert(e.entity_id.clone());
             }),
             CardKind::Grid { cards, .. } => cards.iter().for_each(|c| c.collect_entities(out)),
+            CardKind::CoverWall {
+                entity,
+                now_playing,
+                ..
+            } => {
+                out.insert(entity.entity_id.clone());
+                out.insert(now_playing.entity_id.clone());
+            }
             CardKind::Button {
                 entity: Some(e), ..
             } => {
@@ -366,6 +385,7 @@ impl CardNode {
                 ..
             } => 2 * u32::from(*show_current) + 2 * u32::from(*show_forecast),
             CardKind::Media { .. } => 4,
+            CardKind::CoverWall { .. } => 8,
             CardKind::Map { aspect, .. } => (6.0 * aspect).round().max(2.0) as u32,
             CardKind::Unsupported { .. } => 2,
         }

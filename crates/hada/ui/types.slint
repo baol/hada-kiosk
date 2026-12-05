@@ -69,8 +69,20 @@ export struct MapMarker {
     radius: float,          // zone: radius as a fraction of the map's width; 0 otherwise
 }
 
+// One cover of a cover wall. `live` is decided in the card (tiles far off screen
+// draw nothing), the rest comes from Rust.
+export struct WallTile {
+    name: string,
+    artist: string,
+    initial: string,        // shown when there is no cover (yet)
+    cover: image,
+    has-cover: bool,
+    current: bool,          // playing now
+}
+
 // kind: 0 tile, 1 entities, 2 glance, 3 sensor, 4 gauge, 6 markdown, 7 button, 8 placeholder,
-// 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map)
+// 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map),
+// 13 cover wall (tiles; subtitle = count; detail = empty-state text; min = minimum tile width)
 export struct LeafCard {
     kind: int,
     raw-type: string,
@@ -98,6 +110,7 @@ export struct LeafCard {
     header-toggle: int,     // -1 none, 0 off, 1 on
     tap-toggles: bool,
     markers: [MapMarker],   // map
+    tiles: [WallTile],      // cover wall
     aspect: float,          // map: height / width
     hide-state: bool,
     vertical: bool,         // tile: icon, name and state stacked and centred

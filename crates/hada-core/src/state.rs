@@ -53,6 +53,9 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "release_summary",
     "battery_level",
     "options",
+    // cover wall (apple-music-mqtt): the covers, and the item playing now
+    "items",
+    "source_id",
     "assumed_state",
     "restored",
     // map card: people, device trackers and zones

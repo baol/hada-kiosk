@@ -1,9 +1,9 @@
 import { Theme } from "theme.slint";
 import { Icon } from "widgets/widgets.slint";
-import { CardView, Actions, Picker } from "cards/cards.slint";
+import { CardView, Actions, Picker, Viewport } from "cards/cards.slint";
 import { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind } from "types.slint";
 
-export { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind } from "types.slint";
+export { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind, WallTile } from "types.slint";
 export { Actions, Picker } from "cards/cards.slint";
 
 component Badge {
@@ -258,6 +258,8 @@ export component AppWindow inherits Window {
     in property <string> status-text: "Connecting…";
     in property <bool> connected: false;
     in property <bool> show-status: true;
+    // Scroll position of the view (negative downwards); set by the screenshot mode.
+    in-out property <length> scroll-y: 0;
     // Entity actions arrive through the `Actions` global (see cards.slint).
     // Fired whenever the content width changes so Rust can re-balance masonry
     // columns and regroup sections.
@@ -279,6 +281,8 @@ export component AppWindow inherits Window {
     // Later size changes (desktop windows). The initial size is read from Rust
     // after the callback is connected: `init` runs before that, inside new().
     changed avail => { root.relayout(root.avail); }
+    init => { Viewport.height = root.height; }
+    changed height => { Viewport.height = root.height; }
 
     if !root.portrait: HorizontalLayout {
         padding-right: root.inset-right;
@@ -302,6 +306,7 @@ export component AppWindow inherits Window {
         Content {
             view: root.view;
             avail-width: root.avail;
+            content-y <=> root.scroll-y;
         }
     }
     if root.portrait: VerticalLayout {
@@ -327,6 +332,7 @@ export component AppWindow inherits Window {
         Content {
             view: root.view;
             avail-width: root.avail;
+            content-y <=> root.scroll-y;
         }
     }
     // Over everything else, so it is drawn last.

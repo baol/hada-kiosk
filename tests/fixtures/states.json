@@ -691,6 +691,449 @@
    "c": "01DEMO",
    "lc": 1794207600.0,
    "s": "Night"
+  },
+  "sensor.apple_music_albums": {
+   "a": {
+    "friendly_name": "Apple Music Albums",
+    "icon": "mdi:album",
+    "items": [
+     {
+      "kind": "album",
+      "id": "l.demo000",
+      "name": "Small Lights",
+      "artist": "Saoirse Quinn",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/000/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo001",
+      "name": "Quiet Lights",
+      "artist": "The Velvet Commute",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/001/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo002",
+      "name": "Summer Signals",
+      "artist": "Coastal Static",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/002/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo003",
+      "name": "Northern Lights (Deluxe Edition, Remastered 2025 with Bonus Tracks)",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/003/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo004",
+      "name": "Slow Signals",
+      "artist": "Juniper Hale",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/004/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo005",
+      "name": "Small Horizons",
+      "artist": "Coastal Static",
+      "cover": null
+     },
+     {
+      "kind": "album",
+      "id": "l.demo006",
+      "name": "Golden Lines",
+      "artist": "Coastal Static",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/006/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo007",
+      "name": "Midnight Lights",
+      "artist": "Tessellate",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/007/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo008",
+      "name": "Northern Signals",
+      "artist": "The Velvet Commute",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/008/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo009",
+      "name": "Copper Hours",
+      "artist": "Leon Navarro",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/009/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo010",
+      "name": "Distant Horizons",
+      "artist": "Saoirse Quinn",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/010/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo011",
+      "name": "Paper Signals",
+      "artist": "Ada Moreau",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/011/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo012",
+      "name": "Silver Tram",
+      "artist": "Saoirse Quinn",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/012/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo013",
+      "name": "Salt Rooms",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/013/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo014",
+      "name": "Small Signals",
+      "artist": "Orla Finch",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/014/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo015",
+      "name": "Electric Fields",
+      "artist": "Tessellate",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/015/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo016",
+      "name": "Quiet Hearts",
+      "artist": "Ostinato Collective",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/016/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo017",
+      "name": "Midnight Weather",
+      "artist": "Orla Finch",
+      "cover": null
+     },
+     {
+      "kind": "album",
+      "id": "l.demo018",
+      "name": "Low Boats",
+      "artist": "Orla Finch",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/018/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo019",
+      "name": "Neon Hearts",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/019/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo020",
+      "name": "Low Horizons",
+      "artist": "Saoirse Quinn",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/020/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo021",
+      "name": "Distant Signals",
+      "artist": "Ada Moreau",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/021/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo022",
+      "name": "Silver Tide Sessions",
+      "artist": "Wren & Willow",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/022/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo023",
+      "name": "Winter Tide Sessions",
+      "artist": "Mina Okafor",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/023/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo024",
+      "name": "Paper Cedar",
+      "artist": "Wren & Willow",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/024/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo025",
+      "name": "Low Gardens",
+      "artist": "Saoirse Quinn",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/025/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo026",
+      "name": "Small Hours",
+      "artist": "Mina Okafor",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/026/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo027",
+      "name": "Slow Hours",
+      "artist": "Juniper Hale",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/027/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo028",
+      "name": "Summer Lights",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/028/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo029",
+      "name": "Neon Fields",
+      "artist": "Juniper Hale",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/029/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo030",
+      "name": "Winter Gardens",
+      "artist": "Saoirse Quinn",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/030/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo031",
+      "name": "Low Cathedral",
+      "artist": "Kenji Sato Trio",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/031/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo032",
+      "name": "Silver Hearts",
+      "artist": "Ada Moreau",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/032/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo033",
+      "name": "Neon Letters",
+      "artist": "Ostinato Collective",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/033/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo034",
+      "name": "Summer Tide Sessions",
+      "artist": "Wren & Willow",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/034/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo035",
+      "name": "Low Letters",
+      "artist": "Wren & Willow",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/035/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo036",
+      "name": "Paper Hearts",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/036/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo037",
+      "name": "Brass Horizons",
+      "artist": "Mina Okafor",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/037/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo038",
+      "name": "Low Weather",
+      "artist": "Orla Finch",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/038/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo039",
+      "name": "Hollow Horizons",
+      "artist": "Kenji Sato Trio",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/039/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo040",
+      "name": "Salt Maps",
+      "artist": "Mina Okafor",
+      "cover": null
+     },
+     {
+      "kind": "album",
+      "id": "l.demo041",
+      "name": "Copper Letters",
+      "artist": "Wren & Willow",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/041/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo042",
+      "name": "Winter Signals",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/042/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo043",
+      "name": "Glass Lights",
+      "artist": "The Velvet Commute",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/043/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo044",
+      "name": "Slow Cathedral",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/044/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo045",
+      "name": "Salt Letters",
+      "artist": "Leon Navarro",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/045/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo046",
+      "name": "Winter Boats",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/046/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo047",
+      "name": "Midnight Hearts",
+      "artist": "Coastal Static",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/047/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo048",
+      "name": "Distant Letters",
+      "artist": "The Harbour Lanterns",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/048/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo049",
+      "name": "Summer Hours",
+      "artist": "Kenji Sato Trio",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/049/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo050",
+      "name": "Slow Hearts",
+      "artist": "Wren & Willow",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/050/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo051",
+      "name": "Summer Rivers",
+      "artist": "Wren & Willow",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/051/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo052",
+      "name": "Small Hearts",
+      "artist": "Orla Finch",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/052/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo053",
+      "name": "Electric Cedar",
+      "artist": "Ostinato Collective",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/053/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo054",
+      "name": "Golden Fields",
+      "artist": "Tessellate",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/054/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo055",
+      "name": "Northern Gardens",
+      "artist": "Tessellate",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/055/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo056",
+      "name": "Small Commute",
+      "artist": "Lumen Park",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/056/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo057",
+      "name": "Salt Tide Sessions",
+      "artist": "Kenji Sato Trio",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/057/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo058",
+      "name": "Slow Tide Sessions",
+      "artist": "Leon Navarro",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/058/300x300bb.jpg"
+     },
+     {
+      "kind": "album",
+      "id": "l.demo059",
+      "name": "Northern Cedar",
+      "artist": "Ostinato Collective",
+      "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/demo/059/300x300bb.jpg"
+     }
+    ]
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "60"
+  },
+  "sensor.apple_music_now_playing": {
+   "a": {
+    "friendly_name": "Apple Music Now playing",
+    "artist": "The Velvet Commute",
+    "album": "Quiet Lights",
+    "source": "album",
+    "source_id": "l.demo001"
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "Track 4"
   }
  }
 }

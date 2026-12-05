@@ -291,4 +291,12 @@ views:
               - entity: select.apple_music_repeat
                 name: Repeat
               - entity: input_select.house_mode
+      - type: grid
+        column_span: 2
+        cards:
+          - type: custom:apple-music-wall-card
+            entity: sensor.apple_music_albums
+            title: Albums
+            max_height: 640px
+            filter: true
 title: Demo

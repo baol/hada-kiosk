@@ -93,6 +93,28 @@ pub enum RowRef {
     Media { slot: CardSlot, entity: EntityRef },
     /// An entity on the map card with this key (see [`MapCard`]).
     Map { key: String },
+    /// The items or now-playing sensor of `Built::walls[wall]`.
+    Wall { wall: usize },
+}
+
+/// A cover wall (`custom:apple-music-wall-card`). Its tiles are rebuilt only
+/// when the `items` list changes; covers are fetched for the tiles on screen.
+pub struct WallCard {
+    pub card_id: usize,
+    pub slot: Option<CardSlot>,
+    pub tiles: Rc<VecModel<crate::WallTile>>,
+    pub entity: EntityRef,
+    pub now_playing: EntityRef,
+    pub topic: String,
+    pub items: Vec<hada_core::wall::WallItem>,
+    /// Thumbnail URL of each item.
+    pub urls: Vec<Option<String>>,
+    /// Id of the item playing now.
+    pub current: Option<String>,
+    /// Tiles on screen, as last reported by the card.
+    pub visible: Option<(usize, usize)>,
+    /// `items` has been read at least once.
+    pub filled: bool,
 }
 
 /// A map card: the app fits a view around its entities, asks the network thread
@@ -143,6 +165,7 @@ pub struct Built {
     /// Media players shown in media cards (their progress bars tick while playing).
     pub media: Vec<Arc<str>>,
     pub maps: Vec<MapCard>,
+    pub walls: Vec<WallCard>,
 }
 
 #[derive(Clone)]
@@ -179,6 +202,7 @@ struct Builder<'a> {
     weather: HashMap<Arc<str>, Vec<WeatherRef>>,
     media: Vec<Arc<str>>,
     maps: Vec<MapCard>,
+    walls: Vec<WallCard>,
     /// Estimated width of the card being built (logical px).
     width_hint: f32,
 }
@@ -192,6 +216,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         weather: HashMap::new(),
         media: Vec::new(),
         maps: Vec::new(),
+        walls: Vec::new(),
         width_hint: content_width,
     };
     let mut views = Vec::with_capacity(dash.views.len());
@@ -206,6 +231,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         weather: b.weather,
         media: b.media,
         maps: b.maps,
+        walls: b.walls,
     }
 }
 
@@ -1092,6 +1118,39 @@ impl Builder<'_> {
                     });
                 }
             }
+            CardKind::CoverWall {
+                entity,
+                now_playing,
+                topic,
+                tile,
+                names,
+            } => {
+                leaf.kind = 13;
+                leaf.min = *tile as f32;
+                leaf.show_name = *names;
+                let tiles = Rc::new(VecModel::from(Vec::<crate::WallTile>::new()));
+                leaf.tiles = ModelRc::from(tiles.clone());
+                let wall = self.walls.len();
+                for id in [&entity.entity_id, &now_playing.entity_id] {
+                    self.index
+                        .entry(id.clone())
+                        .or_default()
+                        .push(RowRef::Wall { wall });
+                }
+                self.walls.push(WallCard {
+                    card_id,
+                    slot: slot.clone(),
+                    tiles,
+                    entity: entity.clone(),
+                    now_playing: now_playing.clone(),
+                    topic: topic.clone(),
+                    items: Vec::new(),
+                    urls: Vec::new(),
+                    current: None,
+                    visible: None,
+                    filled: false,
+                });
+            }
             CardKind::Unsupported { entities } => {
                 leaf.kind = 8;
                 for e in entities {
@@ -1528,6 +1587,49 @@ mod tests {
         assert_eq!(f.kind, ControlKind::Select);
         assert_eq!(f.label, "all");
         assert!(f.available);
+    }
+
+    #[test]
+    fn cover_wall_card_is_built() {
+        let cfg = hada_core::lovelace::LovelaceConfig::from_yaml_str(include_str!(
+            "../../../tests/fixtures/dashboard.yaml"
+        ))
+        .unwrap();
+        let dash = hada_core::normalise::normalise(&cfg);
+        let store = StateStore::new();
+        let icons = IconResolver::default();
+        let artworks = HashMap::new();
+        let built = build(
+            &dash,
+            Ctx {
+                store: &store,
+                icons: &icons,
+                translations: None,
+                locale: &LOCALE_IT,
+                artworks: &artworks,
+            },
+            900.0,
+        );
+        assert_eq!(built.walls.len(), 1);
+        let w = &built.walls[0];
+        assert_eq!(&*w.entity.entity_id, "sensor.apple_music_albums");
+        assert_eq!(w.topic, hada_core::wall::DEFAULT_TOPIC);
+        assert_eq!(w.tiles.row_count(), 0, "tiles come with the state");
+        // Both sensors lead back to the wall.
+        for id in [
+            "sensor.apple_music_albums",
+            "sensor.apple_music_now_playing",
+        ] {
+            assert!(built.index[id]
+                .iter()
+                .any(|r| matches!(r, RowRef::Wall { wall: 0 })));
+        }
+        let mut leaf = LeafCard::default();
+        w.slot.as_ref().unwrap().update(|l| leaf = l.clone());
+        assert_eq!(leaf.kind, 13);
+        assert_eq!(leaf.min, 120.0);
+        assert!(leaf.show_name);
+        assert_eq!(leaf.title, "Albums");
     }
 
     #[test]

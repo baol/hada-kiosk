@@ -364,6 +364,36 @@ pub fn card(c: &CardConfig) -> CardNode {
                 grid_opts(c, 6, Some(2)),
             )
         }
+        "custom:apple-music-wall-card" => {
+            use crate::wall;
+            let text = |k: &str| c.extra.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            let id = c.entity.clone().unwrap_or_default();
+            let now_playing =
+                text("now_playing").unwrap_or_else(|| wall::DEFAULT_NOW_PLAYING.into());
+            // `filter` (a search box) needs a keyboard and `max_height` scrolls
+            // inside the card in a browser; on a kiosk the whole view scrolls.
+            (
+                CardKind::CoverWall {
+                    entity: entity_ref(&id, &c.name, &c.icon),
+                    now_playing: EntityRef::new(&now_playing),
+                    topic: text("topic").unwrap_or_else(|| wall::DEFAULT_TOPIC.into()),
+                    tile: c
+                        .extra
+                        .get("tile")
+                        .and_then(|v| {
+                            v.as_f64()
+                                .or_else(|| v.as_str()?.trim_end_matches("px").parse().ok())
+                        })
+                        .map_or(wall::DEFAULT_TILE, |t| t.clamp(48.0, 600.0) as u32),
+                    names: c
+                        .extra
+                        .get("names")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true),
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
         _ => (
             CardKind::Unsupported {
                 entities: card_entities(c),
@@ -759,6 +789,61 @@ mod tests {
     }
 
     #[test]
+    fn cover_wall_card() {
+        let d = dash();
+        let music = &d.views[d.view_index("music").unwrap()];
+        let Layout::Sections { sections, .. } = &music.layout else {
+            panic!()
+        };
+        let wall = &sections[1].cards[0];
+        assert_eq!(wall.raw_type, "custom:apple-music-wall-card");
+        assert_eq!(wall.title.as_deref(), Some("Albums"));
+        assert_eq!(wall.grid.columns, 12);
+        assert_eq!(
+            wall.kind,
+            CardKind::CoverWall {
+                entity: EntityRef::new("sensor.apple_music_albums"),
+                now_playing: EntityRef::new("sensor.apple_music_now_playing"),
+                topic: "apple-music-mqtt/apple_music/play/set".into(),
+                tile: 120,
+                names: true,
+            }
+        );
+        let ids = d.entity_ids();
+        assert!(ids.contains("sensor.apple_music_albums"));
+        assert!(ids.contains("sensor.apple_music_now_playing"));
+
+        let yaml = r#"
+views:
+  - cards:
+      - type: custom:apple-music-wall-card
+        entity: sensor.apple_music_playlists
+        topic: music/play
+        now_playing: sensor.np
+        tile: "90px"
+        names: false
+        filter: false
+      - type: custom:something-else
+        entity: sensor.x
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        assert_eq!(
+            cards[0].kind,
+            CardKind::CoverWall {
+                entity: EntityRef::new("sensor.apple_music_playlists"),
+                now_playing: EntityRef::new("sensor.np"),
+                topic: "music/play".into(),
+                tile: 90,
+                names: false,
+            }
+        );
+        assert!(matches!(cards[1].kind, CardKind::Unsupported { .. }));
+    }
+
+    #[test]
     fn tile_feature_types() {
         let of = |t: &str| {
             feature(&crate::lovelace::FeatureConfig {
@@ -860,7 +945,7 @@ mod tests {
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 68, "{ids:?}");
+        assert_eq!(ids.len(), 70, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

@@ -14,7 +14,8 @@ export TZ=UTC                # forecast labels use the local time zone
 F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
    --icons tests/fixtures/icons.json --events tests/fixtures/events.json
    --forecast tests/fixtures/forecast.json
-   --artwork media_player.av_receiver=tests/fixtures/artwork.png)
+   --artwork media_player.av_receiver=tests/fixtures/artwork.png
+   --covers tests/fixtures/covers)
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view home    --size 1024x600 --screenshot "$OUT/landscape-home.png"
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view devices --size 1024x600 --screenshot "$OUT/landscape-devices.png"
 # The whole Devices view, down to the media card with its album art.
@@ -24,6 +25,9 @@ F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view home    --size 600x1024 --screenshot "$OUT/portrait-home.png"
 # Select entities, and the option list a tap on one opens.
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 1024x600 --open-select select.apple_music_album --screenshot "$OUT/select-picker.png"
+# The Apple Music cover wall (custom:apple-music-wall-card), scrolled to it.
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 1024x600 --scroll 430 --screenshot "$OUT/cover-wall.png"
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 600x1024 --scroll 560 --screenshot "$OUT/portrait-cover-wall.png"
 # The same portrait view in Italian, showing Home Assistant's own translations.
 "$BIN" "${F[@]}" --lang it --view kiosk   --size 600x1024 \
   --translations tests/fixtures/translations_it.json --screenshot "$OUT/portrait-kiosk-it.png"

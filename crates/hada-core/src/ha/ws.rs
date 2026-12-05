@@ -45,6 +45,8 @@ const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const AUTH_FAIL_BACKOFF: Duration = Duration::from_secs(60);
 const CALENDAR_REFRESH: Duration = Duration::from_secs(15 * 60);
+/// Cover-wall thumbnails downloading at the same time.
+const COVER_DOWNLOADS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct HaConfig {
@@ -113,6 +115,11 @@ pub enum HaEvent {
         url: String,
         image: Option<Artwork>,
     },
+    /// A cover-wall thumbnail asked for with [`HaCommand::FetchCover`]; `None` if it failed.
+    Cover {
+        url: String,
+        image: Option<Artwork>,
+    },
     /// A map image asked for with [`HaCommand::FetchMap`]; `None` if it failed.
     Map {
         key: String,
@@ -147,6 +154,11 @@ pub enum HaCommand {
     /// Download and decode a media player's artwork (answered with `HaEvent::Artwork`).
     FetchArtwork {
         entity_id: String,
+        url: String,
+    },
+    /// Download a cover of a cover wall as a small thumbnail (answered with
+    /// `HaEvent::Cover`). At most a few download at once.
+    FetchCover {
         url: String,
     },
     /// Download the tiles of a map card's view and stitch them (answered with
@@ -371,6 +383,7 @@ where
                         error: "not connected".into(),
                     }),
                     // The UI asks again when the dashboard is rebuilt on reconnecting.
+                    Some(HaCommand::FetchCover { url }) => emit(HaEvent::Cover { url, image: None }),
                     Some(HaCommand::FetchArtwork { .. } | HaCommand::FetchMap { .. }) => {}
                 },
             }
@@ -547,6 +560,8 @@ where
     calendar_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Artwork downloads run beside the websocket and report back here.
     let (art_tx, mut art_rx) = mpsc::unbounded_channel::<HaEvent>();
+    // Cover walls ask for many covers while scrolling: a few downloads at a time.
+    let cover_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS));
     // Forecast subscriptions: awaiting their result (with the types left to try), and active.
     let mut forecast_pending: HashMap<u64, (String, ForecastType, Vec<ForecastType>)> =
         HashMap::new();
@@ -647,6 +662,21 @@ where
                             }
                         };
                         let _ = tx.send(HaEvent::Artwork { entity_id, url, image });
+                    });
+                }
+                Some(HaCommand::FetchCover { url }) => {
+                    let tx = art_tx.clone();
+                    let slots = cover_slots.clone();
+                    tokio::spawn(async move {
+                        let _slot = slots.acquire().await;
+                        let image = match artwork::fetch_sized(&url, crate::wall::THUMB_SIDE).await {
+                            Ok(a) => Some(a),
+                            Err(e) => {
+                                tracing::warn!("cover {url}: {e}");
+                                None
+                            }
+                        };
+                        let _ = tx.send(HaEvent::Cover { url, image });
                     });
                 }
                 Some(HaCommand::FetchMap { key, view, style, cache }) => {
