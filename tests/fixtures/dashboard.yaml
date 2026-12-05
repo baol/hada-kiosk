@@ -291,6 +291,8 @@ views:
               - entity: select.apple_music_repeat
                 name: Repeat
               - entity: input_select.house_mode
+          - type: picture
+            image_entity: image.apple_music_artwork
       - type: grid
         column_span: 2
         cards:

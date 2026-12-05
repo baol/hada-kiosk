@@ -367,6 +367,29 @@ pub fn card(c: &CardConfig) -> CardNode {
                 grid_opts(c, 6, Some(2)),
             )
         }
+        "picture" => {
+            let text = |k: &str| {
+                c.extra
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+            };
+            (
+                CardKind::Picture {
+                    image: text("image"),
+                    entity: text("image_entity").map(|id| EntityRef::new(&id)),
+                    target: c.entity.as_deref().map(EntityRef::new),
+                    // HA's default opens more-info, which hada does not have.
+                    action: c
+                        .tap_action
+                        .as_ref()
+                        .and_then(action)
+                        .filter(|a| !matches!(a, ActionSpec::MoreInfo)),
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
         "custom:apple-music-wall-card" => {
             use crate::wall;
             let text = |k: &str| c.extra.get(k).and_then(|v| v.as_str()).map(str::to_string);
@@ -861,6 +884,53 @@ views:
     }
 
     #[test]
+    fn picture_card() {
+        let yaml = r#"
+views:
+  - cards:
+      - type: picture
+        image_entity: image.apple_music_artwork
+      - type: picture
+        image: /local/floorplan.png
+        entity: light.hall
+        tap_action:
+          action: toggle
+      - type: picture
+        image: https://example.com/a.jpg
+        tap_action:
+          action: more-info
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        assert_eq!(
+            cards[0].kind,
+            CardKind::Picture {
+                image: None,
+                entity: Some(EntityRef::new("image.apple_music_artwork")),
+                target: None,
+                action: None,
+            }
+        );
+        assert_eq!(
+            cards[1].kind,
+            CardKind::Picture {
+                image: Some("/local/floorplan.png".into()),
+                entity: None,
+                target: Some(EntityRef::new("light.hall")),
+                action: Some(ActionSpec::Toggle),
+            }
+        );
+        // more-info has no dialog here: no action.
+        assert!(matches!(
+            cards[2].kind,
+            CardKind::Picture { action: None, .. }
+        ));
+        assert!(d.entity_ids().contains("image.apple_music_artwork"));
+    }
+
+    #[test]
     fn tile_feature_types() {
         let of = |t: &str| {
             feature(&crate::lovelace::FeatureConfig {
@@ -962,7 +1032,7 @@ views:
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 70, "{ids:?}");
+        assert_eq!(ids.len(), 71, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

@@ -182,6 +182,16 @@ pub enum CardKind {
         /// Name and artist under the covers.
         names: bool,
     },
+    /// `picture` card: an image from a URL or an `image_entity`'s picture.
+    Picture {
+        /// `image`: an absolute URL or a path on Home Assistant (`/local/…`).
+        image: Option<String>,
+        /// `image_entity`: an image (or person) entity whose `entity_picture` is shown.
+        entity: Option<EntityRef>,
+        /// `entity`: what a `toggle` tap acts on (else the image entity).
+        target: Option<EntityRef>,
+        action: Option<ActionSpec>,
+    },
     Map {
         /// People, device trackers and zones with `latitude`/`longitude`.
         entities: Vec<EntityRef>,
@@ -356,6 +366,11 @@ impl CardNode {
             } => {
                 out.insert(e.entity_id.clone());
             }
+            CardKind::Picture { entity, target, .. } => {
+                for e in [entity, target].into_iter().flatten() {
+                    out.insert(e.entity_id.clone());
+                }
+            }
             CardKind::Button { entity: None, .. } | CardKind::Markdown { .. } => {}
         }
     }
@@ -390,6 +405,7 @@ impl CardNode {
             } => 2 * u32::from(*show_current) + 2 * u32::from(*show_forecast),
             CardKind::Media { .. } => 4,
             CardKind::CoverWall { .. } => 8,
+            CardKind::Picture { .. } => 5,
             CardKind::Map { aspect, .. } => (6.0 * aspect).round().max(2.0) as u32,
             CardKind::Unsupported { .. } => 2,
         }

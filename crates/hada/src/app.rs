@@ -385,6 +385,22 @@ impl App {
         for i in 0..walls {
             self.update_wall(i);
         }
+        let pictures = self
+            .built
+            .as_ref()
+            .map(|b| b.pictures.clone())
+            .unwrap_or_default();
+        let base = self.base_url.clone().unwrap_or_default();
+        for (key, url) in pictures {
+            match url {
+                Some(url) => {
+                    if let Some(url) = hada_core::media::absolute_url(&base, &url) {
+                        self.request_image(&key, url, hada_core::artwork::PICTURE_SIDE);
+                    }
+                }
+                None => self.update_artwork(&key),
+            }
+        }
         // A rebuilt calendar card starts empty; refill it from the last fetch.
         for (entity_id, events) in self.calendar_events.clone() {
             self.handle(HaEvent::Calendar { entity_id, events });
@@ -475,10 +491,19 @@ impl App {
     /// Ask for the artwork when a player's picture URL changed.
     fn update_artwork(&mut self, id: &Arc<str>) {
         let base = self.base_url.clone().unwrap_or_default();
-        let url = self
-            .store
-            .get(id)
-            .and_then(|st| hada_core::media::artwork_url(&base, st));
+        let picture = self.built.as_ref().is_some_and(|b| b.is_picture_entity(id));
+        let url = self.store.get(id).and_then(|st| {
+            if picture {
+                hada_core::media::picture_url(&base, st)
+            } else {
+                hada_core::media::artwork_url(&base, st)
+            }
+        });
+        let max_side = if picture {
+            hada_core::artwork::PICTURE_SIDE
+        } else {
+            hada_core::artwork::MAX_SIDE
+        };
         match url {
             Some(url) if self.artwork_urls.get(id) != Some(&url) => {
                 self.artwork_urls.insert(id.clone(), url.clone());
@@ -487,6 +512,7 @@ impl App {
                     let _ = tx.send(HaCommand::FetchArtwork {
                         entity_id: id.to_string(),
                         url,
+                        max_side,
                     });
                 }
             }
@@ -569,7 +595,11 @@ impl App {
                 self.fill_picker(&ui);
             }
         }
-        if self.built.as_ref().is_some_and(|b| b.media.contains(id)) {
+        if self
+            .built
+            .as_ref()
+            .is_some_and(|b| b.media.contains(id) || b.is_picture_entity(id))
+        {
             self.update_artwork(id);
         }
         let Some(built) = &self.built else { return };
@@ -631,6 +661,9 @@ impl App {
                         self.translations.as_ref(),
                     )
                 }),
+                RowRef::Picture { slot } => {
+                    slot.update(|leaf| build_ui::fill_picture(leaf, self.artworks.get(id)))
+                }
                 RowRef::Media { slot, entity } => slot.update(|leaf| {
                     build_ui::fill_media(
                         leaf,
@@ -863,7 +896,7 @@ impl App {
             });
         }
         for (id, url) in pictures {
-            self.request_picture(&id, url);
+            self.request_image(&id, url, hada_core::artwork::MAX_SIDE);
         }
         let points: Vec<(f64, f64)> = spots.iter().map(|s| (s.lat, s.lon)).collect();
         if let Some(view) = map::fit(&points, card.zoom, card.width, card.height) {
@@ -922,16 +955,19 @@ impl App {
         });
     }
 
-    /// Fetch a person's picture for the map markers (once per URL).
-    fn request_picture(&mut self, id: &Arc<str>, url: String) {
+    /// Fetch an image stored under `id` (a person's picture for the map markers,
+    /// a picture card's fixed image), once per URL.
+    fn request_image(&mut self, id: &Arc<str>, url: String, max_side: u32) {
         if self.artwork_urls.get(id) == Some(&url) {
             return;
         }
         self.artwork_urls.insert(id.clone(), url.clone());
         if let Some(tx) = &self.cmd_tx {
+            tracing::info!("fetching image for {id}");
             let _ = tx.send(HaCommand::FetchArtwork {
                 entity_id: id.to_string(),
                 url,
+                max_side,
             });
         }
     }
@@ -959,7 +995,8 @@ impl App {
                 | RowRef::Weather { .. }
                 | RowRef::Media { .. }
                 | RowRef::Map { .. }
-                | RowRef::Wall { .. } => {}
+                | RowRef::Wall { .. }
+                | RowRef::Picture { .. } => {}
             }
         }
         // Clear the pending marker if no state change arrives in time.

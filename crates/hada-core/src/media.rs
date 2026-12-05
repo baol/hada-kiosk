@@ -88,6 +88,29 @@ pub fn artwork_url(base: &str, st: &EntityState) -> Option<String> {
         .attr_str("entity_picture_local")
         .or_else(|| st.attr_str("entity_picture"))
         .filter(|p| !p.is_empty())?;
+    absolute_url(base, pic)
+}
+
+/// A picture card's image for an `image_entity`. An image entity's picture URL
+/// (`/api/image_proxy/…?token=…`) stays the same when the image changes; its
+/// state (the time of the change) does, so it goes into the URL to fetch again.
+pub fn picture_url(base: &str, st: &EntityState) -> Option<String> {
+    let url = artwork_url(base, st)?;
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let state: String = st
+        .state
+        .chars()
+        .map(|c| match c {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' | '_' => c.to_string(),
+            c => format!("%{:02X}", c as u32 & 0xff),
+        })
+        .collect();
+    Some(format!("{url}{sep}_={state}"))
+}
+
+/// An image address as Home Assistant configs give it: absolute, or a path on
+/// Home Assistant (`/local/…`, `/api/image_proxy/…`) joined to `base`.
+pub fn absolute_url(base: &str, pic: &str) -> Option<String> {
     if pic.starts_with("http://") || pic.starts_with("https://") {
         Some(pic.to_string())
     } else if pic.starts_with('/') {
@@ -146,6 +169,24 @@ mod tests {
         assert_eq!(progress(&EntityState::new("playing"), 0.0), None);
         assert_eq!(fmt_time(187.9), "3:07");
         assert_eq!(fmt_time(3725.0), "1:02:05");
+    }
+
+    #[test]
+    fn picture_urls_follow_the_state() {
+        let base = "http://ha.local:8123";
+        let st = EntityState::new("2026-12-05T17:41:00.5+00:00").with_attr(
+            "entity_picture",
+            json!("/api/image_proxy/image.art?token=abc"),
+        );
+        assert_eq!(
+            picture_url(base, &st).as_deref(),
+            Some("http://ha.local:8123/api/image_proxy/image.art?token=abc&_=2026-12-05T17%3A41%3A00.5%2B00%3A00")
+        );
+        let plain = EntityState::new("home").with_attr("entity_picture", json!("/local/me.jpg"));
+        assert_eq!(
+            picture_url(base, &plain).as_deref(),
+            Some("http://ha.local:8123/local/me.jpg?_=home")
+        );
     }
 
     #[test]

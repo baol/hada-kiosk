@@ -151,10 +151,12 @@ pub struct CalendarEvent {
 #[derive(Debug, Clone)]
 pub enum HaCommand {
     CallService(ServiceCall),
-    /// Download and decode a media player's artwork (answered with `HaEvent::Artwork`).
+    /// Download and decode a media player's artwork or a picture card's image,
+    /// shrunk to fit `max_side` (answered with `HaEvent::Artwork`).
     FetchArtwork {
         entity_id: String,
         url: String,
+        max_side: u32,
     },
     /// Download a cover of a cover wall as a small thumbnail (answered with
     /// `HaEvent::Cover`). At most a few download at once.
@@ -651,10 +653,14 @@ where
                     let id = conn.send("call_service", fields).await?;
                     pending_calls.insert(id, call);
                 }
-                Some(HaCommand::FetchArtwork { entity_id, url }) => {
+                Some(HaCommand::FetchArtwork {
+                    entity_id,
+                    url,
+                    max_side,
+                }) => {
                     let tx = art_tx.clone();
                     tokio::spawn(async move {
-                        let image = match artwork::fetch(&url).await {
+                        let image = match artwork::fetch_sized(&url, max_side).await {
                             Ok(a) => Some(a),
                             Err(e) => {
                                 tracing::warn!("artwork for {entity_id}: {e}");

@@ -95,6 +95,8 @@ pub enum RowRef {
     Map { key: String },
     /// The items or now-playing sensor of `Built::walls[wall]`.
     Wall { wall: usize },
+    /// A picture card showing the image downloaded for this key.
+    Picture { slot: CardSlot },
 }
 
 /// A cover wall (`custom:apple-music-wall-card`). Its tiles are rebuilt only
@@ -168,6 +170,16 @@ pub struct Built {
     pub media: Vec<Arc<str>>,
     pub maps: Vec<MapCard>,
     pub walls: Vec<WallCard>,
+    /// Picture cards' images: the key their artwork is stored under (the image
+    /// entity, or `picture:<url>`) and the fixed URL (`None`: the entity's picture).
+    pub pictures: Vec<(Arc<str>, Option<String>)>,
+}
+
+impl Built {
+    /// Whether `id` is an image entity shown by a picture card.
+    pub fn is_picture_entity(&self, id: &str) -> bool {
+        self.pictures.iter().any(|(k, u)| &**k == id && u.is_none())
+    }
 }
 
 #[derive(Clone)]
@@ -205,6 +217,7 @@ struct Builder<'a> {
     media: Vec<Arc<str>>,
     maps: Vec<MapCard>,
     walls: Vec<WallCard>,
+    pictures: Vec<(Arc<str>, Option<String>)>,
     /// Estimated width of the card being built (logical px).
     width_hint: f32,
 }
@@ -219,6 +232,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         media: Vec::new(),
         maps: Vec::new(),
         walls: Vec::new(),
+        pictures: Vec::new(),
         width_hint: content_width,
     };
     let mut views = Vec::with_capacity(dash.views.len());
@@ -234,6 +248,22 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         media: b.media,
         maps: b.maps,
         walls: b.walls,
+        pictures: b.pictures,
+    }
+}
+
+/// A picture card shows the image once it is downloaded, at its own aspect ratio.
+pub fn fill_picture(leaf: &mut LeafCard, image: Option<&slint::Image>) {
+    match image {
+        Some(img) => {
+            let size = img.size();
+            leaf.artwork = img.clone();
+            leaf.has_artwork = true;
+            if size.width > 0 {
+                leaf.aspect = size.height as f32 / size.width as f32;
+            }
+        }
+        None => leaf.has_artwork = false,
     }
 }
 
@@ -1095,6 +1125,53 @@ impl Builder<'_> {
                 }
                 if !self.media.contains(&entity.entity_id) {
                     self.media.push(entity.entity_id.clone());
+                }
+            }
+            CardKind::Picture {
+                image,
+                entity,
+                target,
+                action,
+            } => {
+                leaf.kind = 14;
+                // Until the image arrives: a 16:9 frame (album art and cameras are
+                // the common pictures; this avoids a jump for most of them).
+                leaf.aspect = 9.0 / 16.0;
+                let key: Arc<str> = match (entity, image) {
+                    (Some(e), _) => e.entity_id.clone(),
+                    (None, Some(url)) => format!("picture:{url}").into(),
+                    (None, None) => Arc::from(""),
+                };
+                let row_key = format!("card:{card_id}");
+                if action.is_some() {
+                    let on = target.as_ref().or(entity.as_ref());
+                    self.cards[card_id].row_actions.insert(
+                        row_key.clone(),
+                        (on.map(|e| e.entity_id.clone()), action.clone()),
+                    );
+                }
+                rows_model.push(RowData {
+                    entity_id: row_key.into(),
+                    // Tappable: a pressed state and a tap runs the action.
+                    active: action.is_some(),
+                    ..RowData::default()
+                });
+                fill_picture(&mut leaf, self.ctx.artworks.get(&key));
+                if !key.is_empty() {
+                    if let Some(slot) = &slot {
+                        self.index
+                            .entry(key.clone())
+                            .or_default()
+                            .push(RowRef::Picture { slot: slot.clone() });
+                    }
+                    let url = if entity.is_some() {
+                        None
+                    } else {
+                        image.clone()
+                    };
+                    if !self.pictures.iter().any(|(k, _)| *k == key) {
+                        self.pictures.push((key, url));
+                    }
                 }
             }
             CardKind::Map {

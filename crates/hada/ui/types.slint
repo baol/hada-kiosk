@@ -83,6 +83,7 @@ export struct WallTile {
 // kind: 0 tile, 1 entities, 2 glance, 3 sensor, 4 gauge, 6 markdown, 7 button, 8 placeholder,
 // 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map),
 // 13 cover wall (tiles; subtitle = count; detail = empty-state text; min = minimum tile width)
+// 14 picture (artwork = the image, aspect = its height / width; rows[0].active = has a tap action)
 export struct LeafCard {
     kind: int,
     raw-type: string,

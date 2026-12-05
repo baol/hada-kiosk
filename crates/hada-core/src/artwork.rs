@@ -5,6 +5,8 @@ use crate::ha::http;
 
 /// Artwork is shown at most this many pixels wide or high.
 pub const MAX_SIDE: u32 = 384;
+/// A picture card's image spans a tablet's width: shown at most this big.
+pub const PICTURE_SIDE: u32 = 1024;
 
 /// Decoded RGBA8 pixels, `width * height * 4` bytes.
 #[derive(Clone, PartialEq, Eq)]

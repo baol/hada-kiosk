@@ -1069,6 +1069,26 @@ export component ButtonCard inherits Card {
     }
 }
 
+// `picture`: the image across the card's width at its own aspect ratio; a tap
+// runs the configured tap_action (rows[0] holds the action key).
+export component PictureCard inherits Card {
+    in property <LeafCard> card;
+    property <RowData> main: root.card.rows[0];
+    clip: true;
+    height: self.width * (root.card.aspect > 0 ? root.card.aspect : 0.5625);
+    if root.card.has-artwork: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.card.artwork;
+        image-fit: fill;
+        opacity: ta.pressed ? 0.7 : 1;
+    }
+    ta := TouchArea {
+        enabled: root.main.active;
+        clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+    }
+}
+
 // Card type we do not render natively yet: dashed frame, type name, and the
 // entities it references with their live state.
 export component PlaceholderCard inherits Card {
@@ -1112,6 +1132,7 @@ export component LeafCardView inherits VerticalLayout {
     if root.card.kind == 11: MediaCard { card: root.card; }
     if root.card.kind == 12: MapCard { card: root.card; }
     if root.card.kind == 13: WallCard { card: root.card; }
+    if root.card.kind == 14: PictureCard { card: root.card; }
 }
 
 // A `grid` card: children in rows of `grid-columns` (positions from Rust).

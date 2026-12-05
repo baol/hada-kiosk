@@ -118,6 +118,16 @@
    "lc": 1794207600.0,
    "s": "on"
   },
+  "image.apple_music_artwork": {
+   "a": {
+    "access_token": "demo",
+    "entity_picture": "/api/image_proxy/image.apple_music_artwork?token=demo",
+    "friendly_name": "Apple Music Artwork"
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "2026-11-09T07:58:00+00:00"
+  },
   "media_player.av_receiver": {
    "a": {
     "device_class": "receiver",
