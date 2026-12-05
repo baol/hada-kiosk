@@ -206,6 +206,8 @@ pub struct Ctx<'a> {
     pub locale: &'static Locale,
     /// Downloaded album art per media player.
     pub artworks: &'a HashMap<Arc<str>, slint::Image>,
+    /// Window width (logical px) for `screen` visibility conditions.
+    pub screen_width: f32,
 }
 
 struct Builder<'a> {
@@ -576,7 +578,95 @@ pub fn masonry_rows(cards: &[(Rc<VecModel<CardData>>, u32)], n: usize) -> Vec<Se
     }]
 }
 
+/// A card's place in a flattened grid.
+struct Cell<'a> {
+    card: &'a CardNode,
+    row: u32,
+    col: u32,
+    colspan: u32,
+    rowspan: u32,
+}
+
+/// Columns a (nested) grid needs so every cell is a whole number of them:
+/// a grid's column count times the most its children need. Capped, so an
+/// unusual nesting only gets slightly unequal columns.
+fn grid_units(c: &CardNode, shown: &dyn Fn(&CardNode) -> bool) -> u32 {
+    fn gcd(a: u32, b: u32) -> u32 {
+        if b == 0 {
+            a
+        } else {
+            gcd(b, a % b)
+        }
+    }
+    match &c.kind {
+        CardKind::Grid { columns, cards, .. } => {
+            let inner = cards
+                .iter()
+                .filter(|c| shown(c))
+                .map(|c| grid_units(c, shown))
+                .fold(1, |a, b| a / gcd(a, b) * b);
+            ((*columns).max(1) * inner).min(60)
+        }
+        _ => 1,
+    }
+}
+
+/// Lay `c` out from column `x` over `width` columns, starting at `row`; returns
+/// the rows it takes. Cards next to a taller nested stack span its rows.
+fn place_cells<'a>(
+    c: &'a CardNode,
+    x: u32,
+    width: u32,
+    row: u32,
+    shown: &dyn Fn(&CardNode) -> bool,
+    out: &mut Vec<Cell<'a>>,
+) -> u32 {
+    let CardKind::Grid { columns, cards, .. } = &c.kind else {
+        out.push(Cell {
+            card: c,
+            row,
+            col: x,
+            colspan: width.max(1),
+            rowspan: 1,
+        });
+        return 1;
+    };
+    let n = (*columns).max(1) as usize;
+    let visible: Vec<&CardNode> = cards.iter().filter(|c| shown(c)).collect();
+    let cell_w = (width / n as u32).max(1);
+    let mut used = 0;
+    for chunk in visible.chunks(n) {
+        let mut leaves = Vec::new();
+        let mut height = 1;
+        for (j, child) in chunk.iter().enumerate() {
+            let col = x + j as u32 * cell_w;
+            // The last cell takes what integer division left over.
+            let w = if j + 1 == n { x + width - col } else { cell_w };
+            if !matches!(child.kind, CardKind::Grid { .. }) {
+                leaves.push(out.len());
+            }
+            height = height.max(place_cells(child, col, w, row + used, shown, out));
+        }
+        for i in leaves {
+            out[i].rowspan = height;
+        }
+        used += height;
+    }
+    used
+}
+
 impl Builder<'_> {
+    /// Whether a card or section with these visibility conditions is shown now.
+    fn shown(&self, conditions: &[hada_core::visibility::Condition]) -> bool {
+        hada_core::visibility::all_met(
+            conditions,
+            &hada_core::visibility::Context {
+                store: self.ctx.store,
+                screen_width: self.ctx.screen_width,
+            },
+        )
+    }
+
     fn view(&mut self, v: &View, content_width: f32) -> ViewBuild {
         let badges_model: Rc<VecModel<RowData>> = Rc::new(VecModel::from(Vec::<RowData>::new()));
         // The badges' tap actions go through a card context like button rows do.
@@ -622,8 +712,10 @@ impl Builder<'_> {
                 let panel = matches!(v.layout, Layout::Panel(_));
                 self.width_hint =
                     (content_width - 24.0) / view_columns(panel, content_width) as f32 - 12.0;
-                let wrapped: Vec<(Rc<VecModel<CardData>>, u32)> = cards
-                    .iter()
+                let shown: Vec<&CardNode> =
+                    cards.iter().filter(|c| self.shown(&c.visibility)).collect();
+                let wrapped: Vec<(Rc<VecModel<CardData>>, u32)> = shown
+                    .into_iter()
                     .map(|c| {
                         let est = c.estimated_rows();
                         let model = Rc::new(VecModel::from(vec![CardData::default()]));
@@ -650,7 +742,10 @@ impl Builder<'_> {
                 // An empty section (no cards, no title) would only hold empty space.
                 let kept: Vec<&Section> = sections
                     .iter()
-                    .filter(|s| !s.cards.is_empty() || s.title.is_some())
+                    .filter(|s| self.shown(&s.visibility))
+                    .filter(|s| {
+                        s.title.is_some() || s.cards.iter().any(|c| self.shown(&c.visibility))
+                    })
                     .collect();
                 let spans: Vec<u32> = kept
                     .iter()
@@ -722,8 +817,13 @@ impl Builder<'_> {
                     fill: (12 - used.min(12)) as i32,
                 });
             };
-        for c in &s.cards {
-            let mut c = c.clone();
+        let shown: Vec<CardNode> = s
+            .cards
+            .iter()
+            .filter(|c| self.shown(&c.visibility))
+            .cloned()
+            .collect();
+        for mut c in shown {
             // Half-width default cards (tiles…) follow the density that fits the section.
             if c.grid.auto_columns && c.grid.columns == 6 {
                 c.grid.columns = 12 / per_row.clamp(1, 12);
@@ -746,30 +846,31 @@ impl Builder<'_> {
 
     fn card(&mut self, c: &CardNode, slot: Option<CardSlot>, in_sections: bool) -> CardData {
         match &c.kind {
-            CardKind::Grid { columns, cards, .. } => {
+            CardKind::Grid { .. } => {
                 let card_id = self.new_card(slot.clone());
                 let outer_width = self.width_hint;
-                self.width_hint = outer_width / (*columns).max(1) as f32 - 8.0;
+                // Nested grids and stacks are flattened into one grid: each card
+                // gets a cell spanning its share of `units` columns.
+                let units = grid_units(c, &|n| self.shown(&n.visibility));
+                let mut cells = Vec::new();
+                place_cells(c, 0, units, 0, &|n| self.shown(&n.visibility), &mut cells);
                 let children_model =
-                    Rc::new(VecModel::from(vec![LeafCard::default(); cards.len()]));
-                for (i, child) in cards.iter().enumerate() {
-                    let mut leaf = match &child.kind {
-                        // Nested grids cannot be represented; show a placeholder.
-                        CardKind::Grid { .. } => self.placeholder_leaf(
-                            child,
-                            Some(CardSlot::Leaf(children_model.clone(), i)),
-                        ),
-                        _ => self.leaf(
-                            child,
-                            Some(CardSlot::Leaf(children_model.clone(), i)),
-                            in_sections,
-                        ),
-                    };
-                    leaf.grid_row = (i / (*columns as usize).max(1)) as i32;
-                    leaf.grid_col = (i % (*columns as usize).max(1)) as i32;
+                    Rc::new(VecModel::from(vec![LeafCard::default(); cells.len()]));
+                for (i, cell) in cells.iter().enumerate() {
+                    self.width_hint = outer_width * cell.colspan as f32 / units as f32 - 8.0;
+                    let mut leaf = self.leaf(
+                        cell.card,
+                        Some(CardSlot::Leaf(children_model.clone(), i)),
+                        in_sections,
+                    );
+                    leaf.grid_row = cell.row as i32;
+                    leaf.grid_col = cell.col as i32;
+                    leaf.grid_colspan = cell.colspan as i32;
+                    leaf.grid_rowspan = cell.rowspan as i32;
                     children_model.set_row_data(i, leaf);
                 }
                 self.width_hint = outer_width;
+                let columns = &units;
                 let mut leaf = LeafCard {
                     kind: 5,
                     raw_type: "grid".into(),
@@ -807,22 +908,6 @@ impl Builder<'_> {
             row_actions: HashMap::new(),
         });
         self.cards.len() - 1
-    }
-
-    fn placeholder_leaf(&mut self, c: &CardNode, slot: Option<CardSlot>) -> LeafCard {
-        let card_id = self.new_card(slot);
-        let mut leaf = LeafCard {
-            kind: 8,
-            raw_type: c.raw_type.as_str().into(),
-            title: c.title.as_deref().unwrap_or("").into(),
-            card_id: card_id as i32,
-            header_toggle: -1,
-            rows: ModelRc::new(VecModel::from(Vec::<RowData>::new())),
-            features: ModelRc::new(VecModel::from(Vec::<FeatureData>::new())),
-            ..LeafCard::default()
-        };
-        apply_grid(&mut leaf, c, false);
-        leaf
     }
 
     fn leaf(&mut self, c: &CardNode, slot: Option<CardSlot>, in_sections: bool) -> LeafCard {
@@ -971,6 +1056,58 @@ impl Builder<'_> {
                     leaf.sev_red = s.red as f32;
                 }
                 self.push_row(&rows_model, card_id, entity, false, None, 0);
+            }
+            CardKind::Heading {
+                text,
+                subtitle,
+                icon,
+                badges,
+                action,
+            } => {
+                leaf.kind = 15;
+                leaf.heading_subtitle = *subtitle;
+                let key = format!("card:{card_id}");
+                if action.is_some() {
+                    self.cards[card_id]
+                        .row_actions
+                        .insert(key.clone(), (None, action.clone()));
+                }
+                // rows[0]: the heading itself; the rest: its entity badges.
+                rows_model.push(RowData {
+                    entity_id: key.into(),
+                    name: text.as_str().into(),
+                    glyph: icon.as_deref().map(glyph_str).unwrap_or_default(),
+                    tappable: action.is_some(),
+                    control: ControlKind::None,
+                    ..RowData::default()
+                });
+                for e in badges {
+                    let spec = RowSpec {
+                        entity: e.clone(),
+                        interactive: false,
+                        action_name: None,
+                        attribute: None,
+                        hide: Some((true, false, false)),
+                    };
+                    let mut row = RowData::default();
+                    fill_row(
+                        &mut row,
+                        &spec,
+                        self.ctx.store.get(&e.entity_id),
+                        self.ctx.icons,
+                        self.ctx.translations,
+                    );
+                    let index = rows_model.row_count();
+                    rows_model.push(row);
+                    self.index
+                        .entry(e.entity_id.clone())
+                        .or_default()
+                        .push(RowRef::Row {
+                            model: rows_model.clone(),
+                            index,
+                            spec,
+                        });
+                }
             }
             CardKind::Markdown { lines } => {
                 leaf.kind = 6;
@@ -1697,6 +1834,7 @@ mod tests {
                 translations: None,
                 locale: &LOCALE_IT,
                 artworks: &artworks,
+                screen_width: 900.0,
             },
             900.0,
         );

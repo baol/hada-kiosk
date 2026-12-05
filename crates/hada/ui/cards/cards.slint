@@ -1050,11 +1050,16 @@ export component ButtonCard inherits Card {
         padding: Theme.pad;
         spacing: 6px;
         alignment: center;
-        Icon {
-            glyph: root.main.glyph;
-            size: 40px;
-            color: root.main.active ? Theme.accent : Theme.text;
-            horizontal-alignment: center;
+        // Centred by a layout: a fixed-size icon directly in the column would cap
+        // the card's width (and with it every cell of a grid or stack).
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                glyph: root.main.glyph;
+                size: 40px;
+                color: root.main.active ? Theme.accent : Theme.text;
+                horizontal-alignment: center;
+            }
         }
         Text {
             text: root.card.title != "" ? root.card.title : root.main.name;
@@ -1065,6 +1070,55 @@ export component ButtonCard inherits Card {
         }
     }
     ta := TouchArea {
+        clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+    }
+}
+
+// `heading`: a section's title (or subtitle) with an icon, and entity badges at
+// the end. No card background, as in HA.
+export component HeadingCard {
+    in property <LeafCard> card;
+    property <RowData> main: root.card.rows[0];
+    min-height: root.card.heading-subtitle ? 32px : 40px;
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 8px;
+        if root.main.glyph != "": Icon {
+            glyph: root.main.glyph;
+            size: root.card.heading-subtitle ? 18px : 22px;
+            color: Theme.text-dim;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.main.name;
+            color: root.card.heading-subtitle ? Theme.text-dim : Theme.text;
+            font-size: root.card.heading-subtitle ? Theme.font-m : Theme.font-l;
+            font-weight: root.card.heading-subtitle ? 400 : 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        for b[i] in root.card.rows: HorizontalLayout {
+            visible: i > 0;
+            width: i > 0 ? self.preferred-width : 0px;
+            spacing: 4px;
+            if i > 0: Icon {
+                glyph: b.glyph;
+                size: 16px;
+                color: b.active ? Theme.accent : Theme.text-dim;
+                y: (parent.height - self.height) / 2;
+            }
+            if i > 0: Text {
+                text: b.state-text;
+                color: Theme.text-dim;
+                font-size: Theme.font-s;
+                vertical-alignment: center;
+            }
+        }
+    }
+    TouchArea {
+        enabled: root.main.tappable;
         clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
     }
 }
@@ -1133,13 +1187,16 @@ export component LeafCardView inherits VerticalLayout {
     if root.card.kind == 12: MapCard { card: root.card; }
     if root.card.kind == 13: WallCard { card: root.card; }
     if root.card.kind == 14: PictureCard { card: root.card; }
+    if root.card.kind == 15: HeadingCard { card: root.card; }
 }
 
 // A `grid` card: children in rows of `grid-columns` (positions from Rust).
 export component GridCard inherits Card {
     in property <CardData> card;
+    // As in HA, a grid or stack has no background of its own: its cards have theirs.
+    background: transparent;
     VerticalLayout {
-        padding: root.card.leaf.title != "" ? Theme.pad : 0px;
+        padding: 0px;
         spacing: Theme.gap;
         if root.card.leaf.title != "": CardTitle { text: root.card.leaf.title; height: 36px; }
         GridLayout {
@@ -1147,6 +1204,8 @@ export component GridCard inherits Card {
             for child in root.card.children: LeafCardView {
                 row: child.grid-row;
                 col: child.grid-col;
+                colspan: max(1, child.grid-colspan);
+                rowspan: max(1, child.grid-rowspan);
                 card: child;
             }
         }
