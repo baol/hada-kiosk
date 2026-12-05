@@ -980,6 +980,22 @@ export component WallCard inherits Card {
     changed last => { root.report(); }
     init => { root.report(); }
     height: Theme.pad * 2 + root.head + root.grid-h + (root.card.detail != "" ? 40px : 0px);
+    // The software renderer keeps a rounded rectangle's clipping in 16 bits, so a
+    // card background taller than ~32000 physical px (a wall of hundreds of covers)
+    // wraps and panics. Draw the background only around the window instead: its
+    // corners are real at the card's ends and off screen everywhere else.
+    background: transparent;
+    border-radius: 0;
+    property <length> bg-top: max(0px, -root.absolute-position.y - 100px);
+    property <length> bg-bottom: min(root.height, Viewport.height - root.absolute-position.y + 100px);
+    if root.bg-bottom > root.bg-top: Rectangle {
+        x: 0;
+        y: root.bg-top;
+        width: root.width;
+        height: root.bg-bottom - root.bg-top;
+        background: Theme.card;
+        border-radius: Theme.radius;
+    }
     HorizontalLayout {
         x: Theme.pad;
         y: Theme.pad;
