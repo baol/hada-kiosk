@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/hada-core", "crates/hada", "crates/hada-android", "crates/hada-ios"]
+# Plain `cargo build` / `cargo run` at the root is the desktop app. hada-ios also
+# has a binary named `hada`; build it with `-p hada-ios`.
+default-members = ["crates/hada-core", "crates/hada", "crates/hada-android"]
 
 [workspace.package]
 version = "0.6.1"
