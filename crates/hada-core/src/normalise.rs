@@ -458,6 +458,7 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         "target-temperature" => Feature::TargetTemperature,
         "update-actions" => Feature::UpdateActions,
         "media-player-volume-slider" => Feature::MediaPlayerVolumeSlider,
+        "select-options" => Feature::SelectOptions,
         "button" => Feature::Button {
             action_name: f.action_name.clone(),
         },
@@ -584,7 +585,7 @@ mod tests {
     #[test]
     fn views_and_layouts() {
         let d = dash();
-        assert_eq!(d.views.len(), 4);
+        assert_eq!(d.views.len(), 5);
         assert_eq!(d.views[0].title, "Home");
         assert_eq!(d.views[0].path, "0");
         assert!(matches!(d.views[0].layout, Layout::Masonry(_)));
@@ -702,6 +703,62 @@ mod tests {
     }
 
     #[test]
+    fn select_entities() {
+        let d = dash();
+        let music = &d.views[d.view_index("music").unwrap()];
+        let Layout::Sections { sections, .. } = &music.layout else {
+            panic!("music should be a sections view")
+        };
+        let cards = &sections[0].cards;
+        match &cards[0].kind {
+            CardKind::Tile {
+                entity,
+                features,
+                tap_toggles,
+                ..
+            } => {
+                assert_eq!(&*entity.entity_id, "select.apple_music_playlist");
+                assert_eq!(entity.name.as_deref(), Some("Playlist"));
+                assert_eq!(features, &[Feature::SelectOptions]);
+                assert!(!tap_toggles, "a tap lists the options instead");
+            }
+            other => panic!("expected a tile, got {other:?}"),
+        }
+        // A select tile without features is one row high, like any other tile.
+        assert_eq!(cards[1].grid.rows, Some(1));
+        assert_eq!(cards[0].grid.rows, Some(2));
+        match &cards[2].kind {
+            CardKind::Entities {
+                rows,
+                header_toggle,
+                ..
+            } => {
+                let ids: Vec<&str> = rows
+                    .iter()
+                    .filter_map(|r| match r {
+                        Row::Entity { entity, .. } => Some(&*entity.entity_id),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    ids,
+                    [
+                        "select.apple_music_album",
+                        "select.apple_music_repeat",
+                        "input_select.house_mode"
+                    ]
+                );
+                assert!(!header_toggle, "selects are not toggleable");
+            }
+            other => panic!("expected entities, got {other:?}"),
+        }
+        assert!(matches!(&cards[3].kind, CardKind::Glance { items, .. } if items.len() == 2));
+        let ids = d.entity_ids();
+        assert!(ids.contains("select.apple_music_playlist"));
+        assert!(ids.contains("input_select.house_mode"));
+    }
+
+    #[test]
     fn tile_feature_types() {
         let of = |t: &str| {
             feature(&crate::lovelace::FeatureConfig {
@@ -714,6 +771,7 @@ mod tests {
             Feature::MediaPlayerVolumeSlider
         );
         assert_eq!(of("light-brightness"), Feature::LightBrightness);
+        assert_eq!(of("select-options"), Feature::SelectOptions);
         assert_eq!(of("alarm-modes"), Feature::Unknown("alarm-modes".into()));
     }
 
@@ -802,7 +860,7 @@ mod tests {
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 64, "{ids:?}");
+        assert_eq!(ids.len(), 68, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

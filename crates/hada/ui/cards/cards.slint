@@ -1,11 +1,24 @@
 import { Theme } from "../theme.slint";
-import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, IconButton, Card, CardTitle } from "../widgets/widgets.slint";
+import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
 import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker } from "../types.slint";
+
+// The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
+export global Picker {
+    in-out property <bool> open;
+    in-out property <string> entity-id;
+    in-out property <string> title;
+    in-out property <[string]> options;
+    in-out property <int> current: -1;
+}
 
 // Shared action signal; every card re-emits through this global so the root
 // only has to wire one callback.
 export global Actions {
     callback action(entity-id: string, kind: ActionKind, value: float, card-id: int);
+    // A select / input_select was tapped: Rust fills `Picker` with its options.
+    callback open-select(entity-id: string);
+    // An option was chosen in the picker.
+    callback select-option(entity-id: string, option: string);
     // Sliders report their SliderKind; map it to the matching ActionKind.
     public function slider(entity-id: string, kind: SliderKind, value: float, card-id: int) {
         if (kind == SliderKind.brightness-pct) { self.action(entity-id, ActionKind.set-brightness, value, card-id); }
@@ -60,6 +73,12 @@ component RowControl {
             accent: true;
             enabled: !root.data.unavailable && !root.data.pending;
             clicked => { Actions.action(root.data.entity-id, ActionKind.install, 0, root.card-id); }
+        }
+        if root.data.control == ControlKind.select: SelectChip {
+            text: root.data.state-text;
+            enabled: !root.data.unavailable;
+            pending: root.data.pending;
+            clicked => { Actions.open-select(root.data.entity-id); }
         }
         if root.data.control == ControlKind.none || root.data.control == ControlKind.slider: StateText {
             text: root.data.state-text;
@@ -204,6 +223,13 @@ component FeatureRow {
             enabled: root.feature.available;
             clicked => { Actions.action(root.feature.entity-id, ActionKind.run, 0, root.card-id); }
         }
+        if root.feature.kind == ControlKind.select: SelectChip {
+            text: root.feature.label;
+            wide: true;
+            enabled: root.feature.available;
+            pending: root.feature.pending;
+            clicked => { Actions.open-select(root.feature.entity-id); }
+        }
         if root.feature.kind == ControlKind.install: IconButton {
             label: "Install update";
             accent: true;
@@ -280,6 +306,15 @@ export component TileCard inherits Card {
         enabled: !root.main.unavailable;
         clicked => { Actions.action(root.main.entity-id, ActionKind.toggle, 0, root.card.card-id); }
     }
+    // A select tile lists its options on a tap, as HA's more-info dialog would.
+    if root.main.control == ControlKind.select: TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: min(64px, parent.height);
+        enabled: !root.main.unavailable;
+        clicked => { Actions.open-select(root.main.entity-id); }
+    }
 }
 
 export component EntitiesCard inherits Card {
@@ -336,6 +371,10 @@ component GlanceItem {
     if root.item.control == ControlKind.toggle || root.item.control == ControlKind.run || root.item.control == ControlKind.press: TouchArea {
         enabled: !root.item.unavailable;
         clicked => { Actions.action(root.item.entity-id, ActionKind.toggle, 0, root.card-id); }
+    }
+    if root.item.control == ControlKind.select: TouchArea {
+        enabled: !root.item.unavailable;
+        clicked => { Actions.open-select(root.item.entity-id); }
     }
 }
 

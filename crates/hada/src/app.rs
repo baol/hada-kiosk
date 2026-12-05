@@ -2,11 +2,11 @@
 //! events to them and turns UI actions into service calls.
 
 use crate::build_ui::{self, Built, CardSlot, Ctx, RowRef};
-use crate::{ActionKind, Actions, AppWindow};
+use crate::{ActionKind, Actions, AppWindow, Picker};
 use hada_core::actions::{header_toggle, Action, EntityAction};
 use hada_core::ha::{HaCommand, HaEvent};
 use hada_core::icons::{IconResolver, IconResources};
-use hada_core::model::{ActionSpec, Dashboard};
+use hada_core::model::{ActionSpec, Dashboard, EntityRef};
 use hada_core::state::StateStore;
 use hada_core::timefmt::Locale;
 use hada_core::translations::Translations;
@@ -129,6 +129,13 @@ impl App {
         ui.global::<Actions>()
             .on_action(|entity_id, kind, value, card_id| {
                 with_app(|app| app.on_action(entity_id.as_str(), kind, value, card_id));
+            });
+        ui.global::<Actions>().on_open_select(|entity_id| {
+            with_app(|app| app.open_select(entity_id.as_str()));
+        });
+        ui.global::<Actions>()
+            .on_select_option(|entity_id, option| {
+                with_app(|app| app.select_option(entity_id.as_str(), option.as_str()));
             });
         ui.on_relayout(|width| {
             with_app(|app| app.on_relayout(width));
@@ -480,7 +487,62 @@ impl App {
         }
     }
 
+    /// Show the options of a select in the picker.
+    pub fn open_select(&mut self, entity_id: &str) {
+        let Some(ui) = self.ui() else { return };
+        let picker = ui.global::<Picker>();
+        picker.set_entity_id(entity_id.into());
+        self.fill_picker(&ui);
+        picker.set_open(true);
+    }
+
+    /// Picker contents from the entity's state (also while open, when it changes).
+    fn fill_picker(&self, ui: &AppWindow) {
+        let picker = ui.global::<Picker>();
+        let id = picker.get_entity_id();
+        let st = self.store.get(id.as_str());
+        let options = st
+            .map(hada_core::domain::select_options)
+            .unwrap_or_default();
+        let current = st
+            .and_then(|s| options.iter().position(|o| *o == s.state))
+            .map_or(-1, |i| i as i32);
+        let name = self
+            .dashboard_name(id.as_str())
+            .unwrap_or_else(|| build_ui::display_name(&EntityRef::new(id.as_str()), st));
+        picker.set_title(name.into());
+        let model: Vec<slint::SharedString> = options.iter().map(|o| o.as_str().into()).collect();
+        picker.set_options(ModelRc::new(VecModel::from(model)));
+        picker.set_current(current);
+    }
+
+    /// The name the dashboard gives an entity (`name:` in a card), if any.
+    fn dashboard_name(&self, id: &str) -> Option<String> {
+        let refs = self.built.as_ref()?.index.get(id)?;
+        refs.iter().find_map(|r| match r {
+            RowRef::Row { spec, .. } => spec.entity.name.clone(),
+            _ => None,
+        })
+    }
+
+    fn select_option(&mut self, entity_id: &str, option: &str) {
+        let ea = EntityAction::new(entity_id, Action::SelectOption(option.to_string()));
+        match ea.to_service_call() {
+            Some(call) => {
+                self.mark_pending(&ea.entity_id);
+                self.send(call);
+            }
+            None => tracing::warn!("{entity_id} is not a select"),
+        }
+    }
+
     fn refresh_entity(&mut self, id: &Arc<str>) {
+        if let Some(ui) = self.ui() {
+            let picker = ui.global::<Picker>();
+            if picker.get_open() && picker.get_entity_id().as_str() == &**id {
+                self.fill_picker(&ui);
+            }
+        }
         if self.built.as_ref().is_some_and(|b| b.media.contains(id)) {
             self.update_artwork(id);
         }

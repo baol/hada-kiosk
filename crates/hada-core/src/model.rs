@@ -235,6 +235,8 @@ pub enum Feature {
     UpdateActions,
     /// `media-player-volume-slider`: volume slider, plus mute when supported.
     MediaPlayerVolumeSlider,
+    /// `select-options`: the current option; a tap lists the others.
+    SelectOptions,
     Button {
         action_name: Option<String>,
     },

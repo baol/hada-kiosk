@@ -787,7 +787,9 @@ impl Builder<'_> {
                 leaf.hide_state = *hide_state;
                 leaf.vertical = *vertical;
                 leaf.tap_toggles = *tap_toggles;
-                self.push_row(&rows_model, card_id, entity, false, None, 0);
+                // A select tile lists its options on a tap, so its row carries the control.
+                let interactive = domain::is_select(entity.domain());
+                self.push_row(&rows_model, card_id, entity, interactive, None, 0);
                 for f in features {
                     if matches!(f, Feature::Unknown(name) if { tracing::info!("ignoring unsupported tile feature {name}"); true })
                     {
@@ -1361,6 +1363,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::Press => ControlKind::Press,
         Control::Run => ControlKind::Run,
         Control::Install => ControlKind::Install,
+        Control::Select => ControlKind::Select,
     }
 }
 
@@ -1453,6 +1456,9 @@ pub fn fill_feature(
         f.step = sl.step as f32;
         f.unit = sl.unit.as_ref().into();
     }
+    if let Feature::SelectOptions = feature {
+        f.label = st.map(|s| s.state.as_str()).unwrap_or("—").into();
+    }
     if let Feature::Button { action_name } = feature {
         f.label = action_name.as_deref().unwrap_or("").into();
     }
@@ -1496,6 +1502,32 @@ mod tests {
         let no_mute = EntityState::new("on").with_attr("supported_features", json!(4));
         fill_feature(&mut f, &entity, &feature, Some(&no_mute));
         assert!(f.available && !f.can_mute && !f.muted);
+    }
+
+    #[test]
+    fn select_rows_and_feature() {
+        let entity = EntityRef::new("select.apple_music_repeat");
+        let st = EntityState::new("all")
+            .with_attr("friendly_name", json!("Repeat"))
+            .with_attr("options", json!(["off", "one", "all"]));
+        let spec = RowSpec {
+            entity: entity.clone(),
+            interactive: true,
+            action_name: None,
+            attribute: None,
+            hide: None,
+        };
+        let mut row = RowData::default();
+        fill_row(&mut row, &spec, Some(&st), &IconResolver::default(), None);
+        assert_eq!(row.control, ControlKind::Select);
+        assert_eq!(row.state_text, "all");
+        assert_eq!(row.glyph, glyph_str("mdi:format-list-bulleted"));
+        assert!(!row.active);
+        let mut f = FeatureData::default();
+        fill_feature(&mut f, &entity, &Feature::SelectOptions, Some(&st));
+        assert_eq!(f.kind, ControlKind::Select);
+        assert_eq!(f.label, "all");
+        assert!(f.available);
     }
 
     #[test]

@@ -8,7 +8,7 @@
 |---|---|
 | <img src="docs/screenshots/portrait-kiosk.png" width="300"> | <img src="docs/screenshots/landscape-home.png" width="512"> |
 
-Tiles, entities, glance, sensor, gauge, grid, markdown, button, calendar, weather forecast, media control (with album art and volume) and map cards, masonry and sections views, and badges are drawn natively. Other cards appear as placeholders listing their entities' state. The dashboard is cached on the device, so it shows at once on start, and edits saved in Home Assistant appear without a restart.
+Tiles, entities, glance, sensor, gauge, grid, markdown, button, calendar, weather forecast, media control (with album art and volume) and map cards, masonry and sections views, and badges are drawn natively. `select` and `input_select` entities show their option and list the others on a tap, in tiles (also the `select-options` feature), entities rows and glance cards. Other cards appear as placeholders listing their entities' state. The dashboard is cached on the device, so it shows at once on start, and edits saved in Home Assistant appear without a restart.
 
 ## 1. Get a token
 

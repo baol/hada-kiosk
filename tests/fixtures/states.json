@@ -607,6 +607,90 @@
    "c": "01DEMO",
    "lc": 1794207600.0,
    "s": "partlycloudy"
+  },
+  "select.apple_music_playlist": {
+   "a": {
+    "friendly_name": "Apple Music Playlist",
+    "options": [
+     "—",
+     "Morning Coffee",
+     "Deep Focus",
+     "Weekend Drive",
+     "Rainy Day Jazz",
+     "Kitchen Disco",
+     "Late Night Piano",
+     "Running 170 BPM",
+     "Sunday Brunch",
+     "Old School Hip-Hop",
+     "Chill Electronica",
+     "Film Scores for Concentration",
+     "Italian Summer Classics",
+     "Indie Discoveries",
+     "Workout Mix 2026",
+     "Acoustic Evenings",
+     "Kids Sing-Along",
+     "Lo-Fi Beats to Relax and Study To",
+     "Bossa Nova Essentials",
+     "Garden Party",
+     "Road Trip Anthems",
+     "Classical Morning",
+     "Dinner for Two",
+     "Ambient Sleep",
+     "Favourites"
+    ]
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "Deep Focus"
+  },
+  "select.apple_music_album": {
+   "a": {
+    "friendly_name": "Apple Music Album",
+    "options": [
+     "—",
+     "Northern Lights (Deluxe Edition, Remastered 2025 with Bonus Tracks and Live Recordings from the Summer Tour) – The Harbour Lanterns",
+     "Paper Boats – Mina Okafor",
+     "Slow Rivers – Tessellate",
+     "Glass Cathedral – Orla Finch",
+     "Midnight Tram – The Velvet Commute",
+     "Salt & Cedar – Juniper Hale",
+     "Low Tide Sessions – Coastal Static",
+     "Brass Weather – Ostinato Collective",
+     "Small Hours – Leon Navarro",
+     "Fieldnotes – Wren & Willow"
+    ]
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "—"
+  },
+  "select.apple_music_repeat": {
+   "a": {
+    "friendly_name": "Apple Music Repeat",
+    "options": [
+     "off",
+     "one",
+     "all"
+    ]
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "all"
+  },
+  "input_select.house_mode": {
+   "a": {
+    "friendly_name": "House mode",
+    "options": [
+     "Home",
+     "Away",
+     "Night",
+     "Holiday"
+    ],
+    "icon": "mdi:home-switch"
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "Night"
   }
  }
 }

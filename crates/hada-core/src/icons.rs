@@ -291,6 +291,7 @@ pub fn builtin_icon(domain: &str, device_class: Option<&str>, state: &str) -> &'
         ("calendar", _) => "mdi:calendar",
         ("automation", _) => "mdi:robot",
         ("number" | "input_number", _) => "mdi:ray-vertex",
+        ("select" | "input_select", _) => "mdi:format-list-bulleted",
         ("lock", _) => {
             if state == "unlocked" {
                 "mdi:lock-open"
@@ -390,5 +391,11 @@ mod tests {
             "mdi:lightbulb-off"
         );
         assert_eq!(r.resolve("whatever.x", None, None), FALLBACK_ICON);
+        for id in ["select.a", "input_select.b"] {
+            assert_eq!(
+                r.resolve(id, Some(&EntityState::new("x")), None),
+                "mdi:format-list-bulleted"
+            );
+        }
     }
 }

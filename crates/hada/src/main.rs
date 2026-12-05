@@ -78,6 +78,9 @@ struct Cli {
     /// --screenshot: album art for a media player, as `media_player.x=cover.png` (repeatable)
     #[arg(long, hide = true)]
     artwork: Vec<String>,
+    /// --screenshot: show the option list of this select, as if it had been tapped
+    #[arg(long, hide = true)]
+    open_select: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -200,6 +203,7 @@ fn main() -> anyhow::Result<()> {
             translations: cli.translations.as_deref(),
             forecast: cli.forecast.as_deref(),
             artwork: &cli.artwork,
+            open_select: cli.open_select.as_deref(),
         };
         return screenshot(out, &cli.size, source, fixtures, view, &language);
     }
@@ -238,6 +242,7 @@ struct Fixtures<'a> {
     translations: Option<&'a Path>,
     forecast: Option<&'a Path>,
     artwork: &'a [String],
+    open_select: Option<&'a str>,
 }
 
 #[cfg(feature = "screenshot")]
@@ -256,6 +261,7 @@ fn screenshot(
         translations,
         forecast,
         artwork,
+        open_select,
     } = fixtures;
     let (w, h) = size
         .split_once('x')
@@ -343,6 +349,9 @@ fn screenshot(
                 }
             }
         }
+    }
+    if let Some(id) = open_select {
+        app.borrow_mut().open_select(id);
     }
     ui.set_status_text("Demo".into());
     headless::render_png(w, h, &out)?;

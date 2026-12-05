@@ -263,4 +263,32 @@ views:
             grid_options:
               columns: full
               rows: auto
+  - title: Music
+    path: music
+    icon: mdi:music
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        title: Apple Music
+        cards:
+          - type: tile
+            entity: select.apple_music_playlist
+            name: Playlist
+            features:
+              - type: select-options
+          - type: tile
+            entity: input_select.house_mode
+          - type: entities
+            entities:
+              - entity: select.apple_music_album
+                name: Album
+              - entity: select.apple_music_repeat
+                name: Repeat
+              - entity: input_select.house_mode
+          - type: glance
+            entities:
+              - entity: select.apple_music_repeat
+                name: Repeat
+              - entity: input_select.house_mode
 title: Demo

@@ -40,6 +40,8 @@ pub enum Action {
     VolumeSet(f64),
     /// `media_player.volume_mute`.
     VolumeMute(bool),
+    /// `select.select_option` / `input_select.select_option`.
+    SelectOption(String),
     /// Explicit `perform-action` from the dashboard config.
     Perform {
         domain: String,
@@ -73,6 +75,16 @@ impl ServiceCall {
             service: service.into(),
             service_data: Map::new(),
             target: Some(json!({ "entity_id": entity_id })),
+        }
+    }
+
+    /// A call without a target (`mqtt.publish`, `notify.*`, …).
+    pub fn untargeted(domain: &str, service: &str) -> Self {
+        ServiceCall {
+            domain: domain.into(),
+            service: service.into(),
+            service_data: Map::new(),
+            target: None,
         }
     }
 
@@ -186,6 +198,12 @@ impl EntityAction {
             ),
             Action::VolumeMute(m) => ServiceCall::new("media_player", "volume_mute", id)
                 .with("is_volume_muted", json!(m)),
+            Action::SelectOption(option) => match domain {
+                "select" | "input_select" => {
+                    ServiceCall::new(domain, "select_option", id).with("option", json!(option))
+                }
+                _ => return None,
+            },
             Action::Perform {
                 domain,
                 service,
@@ -314,6 +332,33 @@ mod tests {
         assert_eq!(
             (c.domain.as_str(), c.service.as_str()),
             ("number", "set_value")
+        );
+    }
+
+    #[test]
+    fn select_option() {
+        let opt = "Hits – Various Artists";
+        for domain in ["select", "input_select"] {
+            let id = format!("{domain}.apple_music_album");
+            let c = call(&id, Action::SelectOption(opt.into()));
+            assert_eq!(
+                (c.domain.as_str(), c.service.as_str()),
+                (domain, "select_option")
+            );
+            assert_eq!(c.service_data.get("option"), Some(&json!(opt)));
+            assert_eq!(c.target, Some(json!({ "entity_id": id })));
+        }
+        let none = EntityAction::new("switch.a", Action::SelectOption("x".into()));
+        assert_eq!(none.to_service_call(), None);
+    }
+
+    #[test]
+    fn untargeted_call_has_no_target() {
+        let c = ServiceCall::untargeted("mqtt", "publish").with("topic", json!("a/b"));
+        let v = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            v,
+            json!({"domain": "mqtt", "service": "publish", "service_data": {"topic": "a/b"}})
         );
     }
 

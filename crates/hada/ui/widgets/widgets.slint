@@ -230,6 +230,45 @@ export component IconButton {
     }
 }
 
+// The current option of a select, with a drop-down mark; a tap lists the options.
+export component SelectChip {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> pending;
+    // Stretch to the available width (tile feature) instead of hugging the text.
+    in property <bool> wide;
+    callback clicked();
+    min-height: 44px;
+    min-width: 72px;
+    max-width: root.wide ? 100000px : 260px;
+    horizontal-stretch: root.wide ? 1 : 0;
+    Rectangle {
+        border-radius: 10px;
+        background: ta.pressed ? Theme.pressed : Theme.card-raised;
+        border-width: root.pending ? 1px : 0px;
+        border-color: Theme.warn;
+        opacity: root.enabled ? 1 : 0.4;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 4px;
+            spacing: 2px;
+            Text {
+                text: root.text;
+                color: Theme.text;
+                font-size: Theme.font-m;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Icon { glyph: "\u{F035D}"; size: 22px; color: Theme.text-dim; }  // menu-down
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
 // Card container.
 export component Card inherits Rectangle {
     background: Theme.card;

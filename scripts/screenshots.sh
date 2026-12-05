@@ -22,6 +22,8 @@ F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view kiosk   --size 1024x600 --screenshot "$OUT/landscape-kiosk.png"
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view kiosk   --size 600x1024 --screenshot "$OUT/portrait-kiosk.png"
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view home    --size 600x1024 --screenshot "$OUT/portrait-home.png"
+# Select entities, and the option list a tap on one opens.
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 1024x600 --open-select select.apple_music_album --screenshot "$OUT/select-picker.png"
 # The same portrait view in Italian, showing Home Assistant's own translations.
 "$BIN" "${F[@]}" --lang it --view kiosk   --size 600x1024 \
   --translations tests/fixtures/translations_it.json --screenshot "$OUT/portrait-kiosk-it.png"
