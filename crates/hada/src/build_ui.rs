@@ -145,6 +145,8 @@ pub struct ViewBuild {
     pub rows_model: Rc<VecModel<SectionRow>>,
     /// Masonry only: each card wrapped in its own single-element model with its height estimate.
     pub masonry: Option<Vec<(Rc<VecModel<CardData>>, u32)>>,
+    /// A panel view: one column whatever the width.
+    pub panel: bool,
     /// Sections only: the sections with their configured column span, and the configured maximum.
     pub sections: Option<Vec<(ColumnData, u32)>>,
     pub max_columns: u32,
@@ -452,6 +454,15 @@ pub fn masonry_columns(content_width: f32) -> usize {
         .clamp(1.0, MASONRY_MAX_COLUMNS as f32) as usize
 }
 
+/// Columns of a masonry view, or 1 for a panel view (its card spans the width).
+pub fn view_columns(panel: bool, content_width: f32) -> usize {
+    if panel {
+        1
+    } else {
+        masonry_columns(content_width)
+    }
+}
+
 /// Columns of a sections view for the available width (collapses on narrow screens).
 pub fn section_columns(content_width: f32, max_columns: u32) -> usize {
     ((content_width - 24.0) / SECTION_MIN_WIDTH)
@@ -577,9 +588,10 @@ impl Builder<'_> {
         }
         let mut sections_key_out: Option<(usize, Vec<u32>)> = None;
         let (rows, masonry, sections_built, columns, is_sections, max_columns) = match &v.layout {
-            Layout::Masonry(cards) => {
+            Layout::Masonry(cards) | Layout::Panel(cards) => {
+                let panel = matches!(v.layout, Layout::Panel(_));
                 self.width_hint =
-                    (content_width - 24.0) / masonry_columns(content_width) as f32 - 12.0;
+                    (content_width - 24.0) / view_columns(panel, content_width) as f32 - 12.0;
                 let wrapped: Vec<(Rc<VecModel<CardData>>, u32)> = cards
                     .iter()
                     .map(|c| {
@@ -591,7 +603,7 @@ impl Builder<'_> {
                         (model, est)
                     })
                     .collect();
-                let n = masonry_columns(content_width);
+                let n = view_columns(panel, content_width);
                 (
                     masonry_rows(&wrapped, n),
                     Some(wrapped),
@@ -652,6 +664,7 @@ impl Builder<'_> {
             data,
             rows_model,
             masonry,
+            panel: matches!(v.layout, Layout::Panel(_)),
             sections: sections_built,
             max_columns,
             columns,

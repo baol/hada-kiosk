@@ -430,7 +430,7 @@ impl App {
         let mut rebuild = false;
         for (i, v) in built.views.iter_mut().enumerate() {
             if let Some(cards) = &v.masonry {
-                let n = build_ui::masonry_columns(width);
+                let n = build_ui::view_columns(v.panel, width);
                 if v.columns != n {
                     v.columns = n;
                     v.rows_model.set_vec(build_ui::masonry_rows(cards, n));

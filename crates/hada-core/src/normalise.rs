@@ -40,6 +40,9 @@ fn normalise_view(v: &ViewConfig, index: usize) -> View {
                 })
                 .collect(),
         }
+    } else if v.view_type.as_deref() == Some("panel") {
+        // As in HA, a panel view shows only its first card.
+        Layout::Panel(v.cards.iter().take(1).map(card).collect())
     } else {
         Layout::Masonry(v.cards.iter().map(card).collect())
     };
@@ -576,6 +579,20 @@ mod tests {
 
     fn dash() -> Dashboard {
         normalise(&LovelaceConfig::from_yaml_str(FIXTURE).unwrap())
+    }
+
+    #[test]
+    fn panel_view_keeps_its_first_card() {
+        let d = normalise(
+            &LovelaceConfig::from_yaml_str(
+                "views:\n  - type: panel\n    title: Albums\n    cards:\n      - type: markdown\n        content: first\n      - type: markdown\n        content: second\n",
+            )
+            .unwrap(),
+        );
+        let Layout::Panel(cards) = &d.views[0].layout else {
+            panic!("{:?}", d.views[0].layout);
+        };
+        assert_eq!(cards.len(), 1, "HA shows only a panel view's first card");
     }
 
     #[test]

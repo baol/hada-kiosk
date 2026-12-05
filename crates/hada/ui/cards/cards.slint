@@ -920,14 +920,22 @@ component WallTileView {
             height: root.height - root.width - 4px;
             alignment: start;
             spacing: 1px;
-            // At most two lines: the name is cut below them.
+            // At most two lines, measured with the font in use: a longer name is
+            // elided at the end of the second line.
             Rectangle {
-                height: min(name.preferred-height, 2 * Theme.font-s * 1.4);
+                height: min(name.preferred-height, 2 * line.preferred-height);
                 clip: true;
+                line := Text {
+                    visible: false;
+                    text: "X";
+                    font-size: Theme.font-s;
+                }
                 name := Text {
                     x: 0;
                     y: 0;
                     width: parent.width;
+                    height: parent.height;
+                    vertical-alignment: top;
                     text: root.tile.name;
                     color: root.tile.current ? Theme.accent : Theme.text;
                     font-size: Theme.font-s;

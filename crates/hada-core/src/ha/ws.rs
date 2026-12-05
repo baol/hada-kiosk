@@ -786,6 +786,8 @@ fn update_dashboard<F: Fn(HaEvent)>(
     text: &str,
     emit: &F,
 ) -> Result<bool, SessionError> {
+    // RUST_LOG=trace shows the config as Home Assistant sent it.
+    tracing::trace!("dashboard config: {text}");
     let hash = source_hash(text);
     if dash.current.is_some() && dash.hash == Some(hash) {
         tracing::info!("dashboard unchanged");

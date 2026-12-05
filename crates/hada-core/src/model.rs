@@ -31,6 +31,8 @@ pub struct View {
 pub enum Layout {
     /// Classic masonry view: cards flow into N columns.
     Masonry(Vec<CardNode>),
+    /// `type: panel` view: its first card alone, across the whole width.
+    Panel(Vec<CardNode>),
     /// `type: sections` view.
     Sections {
         max_columns: u32,
@@ -282,7 +284,9 @@ impl Dashboard {
                 out.insert(b.entity.entity_id.clone());
             }
             match &v.layout {
-                Layout::Masonry(cards) => cards.iter().for_each(|c| c.collect_entities(&mut out)),
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| c.collect_entities(&mut out))
+                }
                 Layout::Sections { sections, .. } => sections
                     .iter()
                     .flat_map(|s| s.cards.iter())
@@ -433,7 +437,9 @@ impl Dashboard {
         let mut out = std::collections::BTreeMap::new();
         for v in &self.views {
             match &v.layout {
-                Layout::Masonry(cards) => cards.iter().for_each(|c| c.collect_calendars(&mut out)),
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| c.collect_calendars(&mut out))
+                }
                 Layout::Sections { sections, .. } => sections
                     .iter()
                     .flat_map(|s| s.cards.iter())
@@ -448,7 +454,9 @@ impl Dashboard {
         let mut out = std::collections::BTreeMap::new();
         for v in &self.views {
             match &v.layout {
-                Layout::Masonry(cards) => cards.iter().for_each(|c| c.collect_weather(&mut out)),
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| c.collect_weather(&mut out))
+                }
                 Layout::Sections { sections, .. } => sections
                     .iter()
                     .flat_map(|s| s.cards.iter())
