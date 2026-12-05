@@ -5,6 +5,8 @@ use crate::ha::http;
 
 /// Artwork is shown at most this many pixels wide or high.
 pub const MAX_SIDE: u32 = 384;
+/// A picture card's image spans a tablet's width: shown at most this big.
+pub const PICTURE_SIDE: u32 = 1024;
 
 /// Decoded RGBA8 pixels, `width * height * 4` bytes.
 #[derive(Clone, PartialEq, Eq)]
@@ -32,18 +34,28 @@ pub enum ArtworkError {
 
 /// Download and decode the image at `url`.
 pub async fn fetch(url: &str) -> Result<Artwork, ArtworkError> {
+    fetch_sized(url, MAX_SIDE).await
+}
+
+/// Download the image at `url` and shrink it to fit `max_side`.
+pub async fn fetch_sized(url: &str, max_side: u32) -> Result<Artwork, ArtworkError> {
     let resp = http::get(url).await?;
     if resp.status != 200 {
         return Err(ArtworkError::Status(resp.status));
     }
-    decode(&resp.bytes)
+    decode_sized(&resp.bytes, max_side)
 }
 
 /// Decode JPEG/PNG/WebP and shrink it to fit `MAX_SIDE`.
 pub fn decode(bytes: &[u8]) -> Result<Artwork, ArtworkError> {
+    decode_sized(bytes, MAX_SIDE)
+}
+
+/// Decode JPEG/PNG/WebP and shrink it to fit `max_side`.
+pub fn decode_sized(bytes: &[u8], max_side: u32) -> Result<Artwork, ArtworkError> {
     let img = image::load_from_memory(bytes).map_err(|e| ArtworkError::Decode(e.to_string()))?;
-    let img = if img.width() > MAX_SIDE || img.height() > MAX_SIDE {
-        img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
+    let img = if img.width() > max_side || img.height() > max_side {
+        img.resize(max_side, max_side, image::imageops::FilterType::Triangle)
     } else {
         img
     };
@@ -77,5 +89,7 @@ mod tests {
         assert_eq!((small.width, small.height), (100, 100));
         assert_eq!(&small.rgba[..4], &[0, 0, 128, 255]);
         assert!(decode(b"not an image").is_err());
+        let thumb = decode_sized(&png(300, 300), 160).unwrap();
+        assert_eq!((thumb.width, thumb.height), (160, 160));
     }
 }

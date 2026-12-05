@@ -40,6 +40,9 @@ fn normalise_view(v: &ViewConfig, index: usize) -> View {
                 })
                 .collect(),
         }
+    } else if v.view_type.as_deref() == Some("panel") {
+        // As in HA, a panel view shows only its first card.
+        Layout::Panel(v.cards.iter().take(1).map(card).collect())
     } else {
         Layout::Masonry(v.cards.iter().map(card).collect())
     };
@@ -364,6 +367,59 @@ pub fn card(c: &CardConfig) -> CardNode {
                 grid_opts(c, 6, Some(2)),
             )
         }
+        "picture" => {
+            let text = |k: &str| {
+                c.extra
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+            };
+            (
+                CardKind::Picture {
+                    image: text("image"),
+                    entity: text("image_entity").map(|id| EntityRef::new(&id)),
+                    target: c.entity.as_deref().map(EntityRef::new),
+                    // HA's default opens more-info, which hada does not have.
+                    action: c
+                        .tap_action
+                        .as_ref()
+                        .and_then(action)
+                        .filter(|a| !matches!(a, ActionSpec::MoreInfo)),
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
+        "custom:apple-music-wall-card" => {
+            use crate::wall;
+            let text = |k: &str| c.extra.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            let id = c.entity.clone().unwrap_or_default();
+            let now_playing =
+                text("now_playing").unwrap_or_else(|| wall::DEFAULT_NOW_PLAYING.into());
+            // `filter` (a search box) needs a keyboard and `max_height` scrolls
+            // inside the card in a browser; on a kiosk the whole view scrolls.
+            (
+                CardKind::CoverWall {
+                    entity: entity_ref(&id, &c.name, &c.icon),
+                    now_playing: EntityRef::new(&now_playing),
+                    topic: text("topic").unwrap_or_else(|| wall::DEFAULT_TOPIC.into()),
+                    tile: c
+                        .extra
+                        .get("tile")
+                        .and_then(|v| {
+                            v.as_f64()
+                                .or_else(|| v.as_str()?.trim_end_matches("px").parse().ok())
+                        })
+                        .map_or(wall::DEFAULT_TILE, |t| t.clamp(48.0, 600.0) as u32),
+                    names: c
+                        .extra
+                        .get("names")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true),
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
         _ => (
             CardKind::Unsupported {
                 entities: card_entities(c),
@@ -458,6 +514,7 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         "target-temperature" => Feature::TargetTemperature,
         "update-actions" => Feature::UpdateActions,
         "media-player-volume-slider" => Feature::MediaPlayerVolumeSlider,
+        "select-options" => Feature::SelectOptions,
         "button" => Feature::Button {
             action_name: f.action_name.clone(),
         },
@@ -548,6 +605,20 @@ mod tests {
     }
 
     #[test]
+    fn panel_view_keeps_its_first_card() {
+        let d = normalise(
+            &LovelaceConfig::from_yaml_str(
+                "views:\n  - type: panel\n    title: Albums\n    cards:\n      - type: markdown\n        content: first\n      - type: markdown\n        content: second\n",
+            )
+            .unwrap(),
+        );
+        let Layout::Panel(cards) = &d.views[0].layout else {
+            panic!("{:?}", d.views[0].layout);
+        };
+        assert_eq!(cards.len(), 1, "HA shows only a panel view's first card");
+    }
+
+    #[test]
     fn aspect_ratios() {
         let r = |v: serde_json::Value| aspect_ratio(&v);
         assert_eq!(r(serde_json::json!("16:9")), Some(9.0 / 16.0));
@@ -584,7 +655,7 @@ mod tests {
     #[test]
     fn views_and_layouts() {
         let d = dash();
-        assert_eq!(d.views.len(), 4);
+        assert_eq!(d.views.len(), 5);
         assert_eq!(d.views[0].title, "Home");
         assert_eq!(d.views[0].path, "0");
         assert!(matches!(d.views[0].layout, Layout::Masonry(_)));
@@ -702,6 +773,164 @@ mod tests {
     }
 
     #[test]
+    fn select_entities() {
+        let d = dash();
+        let music = &d.views[d.view_index("music").unwrap()];
+        let Layout::Sections { sections, .. } = &music.layout else {
+            panic!("music should be a sections view")
+        };
+        let cards = &sections[0].cards;
+        match &cards[0].kind {
+            CardKind::Tile {
+                entity,
+                features,
+                tap_toggles,
+                ..
+            } => {
+                assert_eq!(&*entity.entity_id, "select.apple_music_playlist");
+                assert_eq!(entity.name.as_deref(), Some("Playlist"));
+                assert_eq!(features, &[Feature::SelectOptions]);
+                assert!(!tap_toggles, "a tap lists the options instead");
+            }
+            other => panic!("expected a tile, got {other:?}"),
+        }
+        // A select tile without features is one row high, like any other tile.
+        assert_eq!(cards[1].grid.rows, Some(1));
+        assert_eq!(cards[0].grid.rows, Some(2));
+        match &cards[2].kind {
+            CardKind::Entities {
+                rows,
+                header_toggle,
+                ..
+            } => {
+                let ids: Vec<&str> = rows
+                    .iter()
+                    .filter_map(|r| match r {
+                        Row::Entity { entity, .. } => Some(&*entity.entity_id),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(
+                    ids,
+                    [
+                        "select.apple_music_album",
+                        "select.apple_music_repeat",
+                        "input_select.house_mode"
+                    ]
+                );
+                assert!(!header_toggle, "selects are not toggleable");
+            }
+            other => panic!("expected entities, got {other:?}"),
+        }
+        assert!(matches!(&cards[3].kind, CardKind::Glance { items, .. } if items.len() == 2));
+        let ids = d.entity_ids();
+        assert!(ids.contains("select.apple_music_playlist"));
+        assert!(ids.contains("input_select.house_mode"));
+    }
+
+    #[test]
+    fn cover_wall_card() {
+        let d = dash();
+        let music = &d.views[d.view_index("music").unwrap()];
+        let Layout::Sections { sections, .. } = &music.layout else {
+            panic!()
+        };
+        let wall = &sections[1].cards[0];
+        assert_eq!(wall.raw_type, "custom:apple-music-wall-card");
+        assert_eq!(wall.title.as_deref(), Some("Albums"));
+        assert_eq!(wall.grid.columns, 12);
+        assert_eq!(
+            wall.kind,
+            CardKind::CoverWall {
+                entity: EntityRef::new("sensor.apple_music_albums"),
+                now_playing: EntityRef::new("sensor.apple_music_now_playing"),
+                topic: "apple-music-mqtt/apple_music/play/set".into(),
+                tile: 120,
+                names: true,
+            }
+        );
+        let ids = d.entity_ids();
+        assert!(ids.contains("sensor.apple_music_albums"));
+        assert!(ids.contains("sensor.apple_music_now_playing"));
+
+        let yaml = r#"
+views:
+  - cards:
+      - type: custom:apple-music-wall-card
+        entity: sensor.apple_music_playlists
+        topic: music/play
+        now_playing: sensor.np
+        tile: "90px"
+        names: false
+        filter: false
+      - type: custom:something-else
+        entity: sensor.x
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        assert_eq!(
+            cards[0].kind,
+            CardKind::CoverWall {
+                entity: EntityRef::new("sensor.apple_music_playlists"),
+                now_playing: EntityRef::new("sensor.np"),
+                topic: "music/play".into(),
+                tile: 90,
+                names: false,
+            }
+        );
+        assert!(matches!(cards[1].kind, CardKind::Unsupported { .. }));
+    }
+
+    #[test]
+    fn picture_card() {
+        let yaml = r#"
+views:
+  - cards:
+      - type: picture
+        image_entity: image.apple_music_artwork
+      - type: picture
+        image: /local/floorplan.png
+        entity: light.hall
+        tap_action:
+          action: toggle
+      - type: picture
+        image: https://example.com/a.jpg
+        tap_action:
+          action: more-info
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        assert_eq!(
+            cards[0].kind,
+            CardKind::Picture {
+                image: None,
+                entity: Some(EntityRef::new("image.apple_music_artwork")),
+                target: None,
+                action: None,
+            }
+        );
+        assert_eq!(
+            cards[1].kind,
+            CardKind::Picture {
+                image: Some("/local/floorplan.png".into()),
+                entity: None,
+                target: Some(EntityRef::new("light.hall")),
+                action: Some(ActionSpec::Toggle),
+            }
+        );
+        // more-info has no dialog here: no action.
+        assert!(matches!(
+            cards[2].kind,
+            CardKind::Picture { action: None, .. }
+        ));
+        assert!(d.entity_ids().contains("image.apple_music_artwork"));
+    }
+
+    #[test]
     fn tile_feature_types() {
         let of = |t: &str| {
             feature(&crate::lovelace::FeatureConfig {
@@ -714,6 +943,7 @@ mod tests {
             Feature::MediaPlayerVolumeSlider
         );
         assert_eq!(of("light-brightness"), Feature::LightBrightness);
+        assert_eq!(of("select-options"), Feature::SelectOptions);
         assert_eq!(of("alarm-modes"), Feature::Unknown("alarm-modes".into()));
     }
 
@@ -802,7 +1032,7 @@ mod tests {
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 64, "{ids:?}");
+        assert_eq!(ids.len(), 71, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

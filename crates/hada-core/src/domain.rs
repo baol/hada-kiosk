@@ -58,7 +58,9 @@ pub fn is_active(domain: &str, state: &str) -> bool {
         | "script" | "update" | "humidifier" | "siren" | "remote" | "timer" | "vacuum" => {
             matches!(state, "on" | "active" | "cleaning" | "returning")
         }
-        "sensor" | "number" | "input_number" | "button" | "scene" => false,
+        "sensor" | "number" | "input_number" | "button" | "scene" | "select" | "input_select" => {
+            false
+        }
         _ => state == "on",
     }
 }
@@ -182,6 +184,8 @@ pub fn format_state_tr(
     }
     match domain {
         "weather" => crate::weather::condition_text(state, tr),
+        // The option as Home Assistant shows it: verbatim, not prettified.
+        "select" | "input_select" => state.to_string(),
         "sensor" | "number" | "input_number" => {
             if st.device_class() == Some("timestamp") {
                 return timefmt::parse_rfc3339(state)
@@ -286,6 +290,8 @@ pub enum Control {
     Press,
     Run,
     Install,
+    /// Pick one of the entity's `options` (select / input_select).
+    Select,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -330,7 +336,28 @@ pub fn primary_control(entity_id: &str, st: Option<&EntityState>) -> Control {
         "number" | "input_number" => st
             .map(|s| Control::Slider(number_slider(s)))
             .unwrap_or(Control::None),
+        "select" | "input_select" => Control::Select,
         _ => Control::None,
+    }
+}
+
+/// Whether the entity picks one of a list of options (select / input_select).
+pub fn is_select(domain: &str) -> bool {
+    matches!(domain, "select" | "input_select")
+}
+
+/// The options a select or input_select offers, in order.
+pub fn select_options(st: &EntityState) -> Vec<String> {
+    match st.attributes.get("options") {
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Null => None,
+                other => Some(other.to_string()),
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -443,6 +470,10 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
             "button" => Control::Press,
             _ => Control::Run,
         },
+        Feature::SelectOptions => match domain {
+            "select" | "input_select" => Control::Select,
+            _ => Control::None,
+        },
         Feature::Unknown(_) => Control::None,
     }
 }
@@ -543,6 +574,33 @@ mod tests {
         // Numbers and units are untouched.
         let t = EntityState::new("21.4").with_attr("unit_of_measurement", json!("°C"));
         assert_eq!(format_state_tr("sensor.t", &t, 0.0, tr), "21.4 °C");
+    }
+
+    #[test]
+    fn selects() {
+        let st = EntityState::new("Chill_mix · 2024")
+            .with_attr("options", json!(["—", "Chill_mix · 2024", "Focus"]));
+        for id in ["select.apple_music_playlist", "input_select.mode"] {
+            assert_eq!(primary_control(id, Some(&st)), Control::Select);
+            assert_eq!(primary_control(id, None), Control::Select);
+            // The option verbatim: no capitalising, underscores kept.
+            assert_eq!(format_state_at(id, &st, 0.0), "Chill_mix · 2024");
+            assert!(!is_active(domain_of(id), &st.state));
+            assert_eq!(
+                feature_control(id, &Feature::SelectOptions, Some(&st)),
+                Control::Select
+            );
+        }
+        assert_eq!(select_options(&st), ["—", "Chill_mix · 2024", "Focus"]);
+        assert!(select_options(&EntityState::new("x")).is_empty());
+        assert_eq!(
+            format_state_at("select.s", &EntityState::new("unavailable"), 0.0),
+            "Unavailable"
+        );
+        assert_eq!(
+            feature_control("light.l", &Feature::SelectOptions, Some(&st)),
+            Control::None
+        );
     }
 
     #[test]

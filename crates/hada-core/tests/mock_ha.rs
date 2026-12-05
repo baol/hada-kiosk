@@ -84,7 +84,7 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                 let ids = m["entity_ids"].as_array().unwrap();
                 assert_eq!(
                     ids.len(),
-                    64,
+                    71,
                     "subscribes exactly to the dashboard's entities"
                 );
                 assert!(ids.contains(&json!("switch.table_lamp")));
@@ -227,7 +227,7 @@ async fn full_session_against_mock_ha() {
         HaEvent::Dashboard(d) => d,
         _ => unreachable!(),
     };
-    assert_eq!(dashboard.views.len(), 4);
+    assert_eq!(dashboard.views.len(), 5);
     match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Icons(_))).await {
         HaEvent::Icons(r) => assert!(r.resources.contains_key("switch")),
         _ => unreachable!(),
@@ -319,6 +319,7 @@ async fn full_session_against_mock_ha() {
         .send(HaCommand::FetchArtwork {
             entity_id: "media_player.av_receiver".into(),
             url: art_url.clone(),
+            max_side: hada_core::artwork::MAX_SIDE,
         })
         .await_free();
     match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Artwork { .. })).await {

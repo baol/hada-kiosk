@@ -93,6 +93,30 @@ pub enum RowRef {
     Media { slot: CardSlot, entity: EntityRef },
     /// An entity on the map card with this key (see [`MapCard`]).
     Map { key: String },
+    /// The items or now-playing sensor of `Built::walls[wall]`.
+    Wall { wall: usize },
+    /// A picture card showing the image downloaded for this key.
+    Picture { slot: CardSlot },
+}
+
+/// A cover wall (`custom:apple-music-wall-card`). Its tiles are rebuilt only
+/// when the `items` list changes; covers are fetched for the tiles on screen.
+pub struct WallCard {
+    pub card_id: usize,
+    pub slot: Option<CardSlot>,
+    pub tiles: Rc<VecModel<crate::WallTile>>,
+    pub entity: EntityRef,
+    pub now_playing: EntityRef,
+    pub topic: String,
+    pub items: Vec<hada_core::wall::WallItem>,
+    /// Thumbnail URL of each item.
+    pub urls: Vec<Option<String>>,
+    /// Id of the item playing now.
+    pub current: Option<String>,
+    /// Tiles on screen, as last reported by the card.
+    pub visible: Option<(usize, usize)>,
+    /// `items` has been read at least once.
+    pub filled: bool,
 }
 
 /// A map card: the app fits a view around its entities, asks the network thread
@@ -123,6 +147,8 @@ pub struct ViewBuild {
     pub rows_model: Rc<VecModel<SectionRow>>,
     /// Masonry only: each card wrapped in its own single-element model with its height estimate.
     pub masonry: Option<Vec<(Rc<VecModel<CardData>>, u32)>>,
+    /// A panel view: one column whatever the width.
+    pub panel: bool,
     /// Sections only: the sections with their configured column span, and the configured maximum.
     pub sections: Option<Vec<(ColumnData, u32)>>,
     pub max_columns: u32,
@@ -143,6 +169,17 @@ pub struct Built {
     /// Media players shown in media cards (their progress bars tick while playing).
     pub media: Vec<Arc<str>>,
     pub maps: Vec<MapCard>,
+    pub walls: Vec<WallCard>,
+    /// Picture cards' images: the key their artwork is stored under (the image
+    /// entity, or `picture:<url>`) and the fixed URL (`None`: the entity's picture).
+    pub pictures: Vec<(Arc<str>, Option<String>)>,
+}
+
+impl Built {
+    /// Whether `id` is an image entity shown by a picture card.
+    pub fn is_picture_entity(&self, id: &str) -> bool {
+        self.pictures.iter().any(|(k, u)| &**k == id && u.is_none())
+    }
 }
 
 #[derive(Clone)]
@@ -179,6 +216,8 @@ struct Builder<'a> {
     weather: HashMap<Arc<str>, Vec<WeatherRef>>,
     media: Vec<Arc<str>>,
     maps: Vec<MapCard>,
+    walls: Vec<WallCard>,
+    pictures: Vec<(Arc<str>, Option<String>)>,
     /// Estimated width of the card being built (logical px).
     width_hint: f32,
 }
@@ -192,6 +231,8 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         weather: HashMap::new(),
         media: Vec::new(),
         maps: Vec::new(),
+        walls: Vec::new(),
+        pictures: Vec::new(),
         width_hint: content_width,
     };
     let mut views = Vec::with_capacity(dash.views.len());
@@ -206,6 +247,23 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         weather: b.weather,
         media: b.media,
         maps: b.maps,
+        walls: b.walls,
+        pictures: b.pictures,
+    }
+}
+
+/// A picture card shows the image once it is downloaded, at its own aspect ratio.
+pub fn fill_picture(leaf: &mut LeafCard, image: Option<&slint::Image>) {
+    match image {
+        Some(img) => {
+            let size = img.size();
+            leaf.artwork = img.clone();
+            leaf.has_artwork = true;
+            if size.width > 0 {
+                leaf.aspect = size.height as f32 / size.width as f32;
+            }
+        }
+        None => leaf.has_artwork = false,
     }
 }
 
@@ -426,6 +484,15 @@ pub fn masonry_columns(content_width: f32) -> usize {
         .clamp(1.0, MASONRY_MAX_COLUMNS as f32) as usize
 }
 
+/// Columns of a masonry view, or 1 for a panel view (its card spans the width).
+pub fn view_columns(panel: bool, content_width: f32) -> usize {
+    if panel {
+        1
+    } else {
+        masonry_columns(content_width)
+    }
+}
+
 /// Columns of a sections view for the available width (collapses on narrow screens).
 pub fn section_columns(content_width: f32, max_columns: u32) -> usize {
     ((content_width - 24.0) / SECTION_MIN_WIDTH)
@@ -551,9 +618,10 @@ impl Builder<'_> {
         }
         let mut sections_key_out: Option<(usize, Vec<u32>)> = None;
         let (rows, masonry, sections_built, columns, is_sections, max_columns) = match &v.layout {
-            Layout::Masonry(cards) => {
+            Layout::Masonry(cards) | Layout::Panel(cards) => {
+                let panel = matches!(v.layout, Layout::Panel(_));
                 self.width_hint =
-                    (content_width - 24.0) / masonry_columns(content_width) as f32 - 12.0;
+                    (content_width - 24.0) / view_columns(panel, content_width) as f32 - 12.0;
                 let wrapped: Vec<(Rc<VecModel<CardData>>, u32)> = cards
                     .iter()
                     .map(|c| {
@@ -565,7 +633,7 @@ impl Builder<'_> {
                         (model, est)
                     })
                     .collect();
-                let n = masonry_columns(content_width);
+                let n = view_columns(panel, content_width);
                 (
                     masonry_rows(&wrapped, n),
                     Some(wrapped),
@@ -626,6 +694,7 @@ impl Builder<'_> {
             data,
             rows_model,
             masonry,
+            panel: matches!(v.layout, Layout::Panel(_)),
             sections: sections_built,
             max_columns,
             columns,
@@ -787,7 +856,9 @@ impl Builder<'_> {
                 leaf.hide_state = *hide_state;
                 leaf.vertical = *vertical;
                 leaf.tap_toggles = *tap_toggles;
-                self.push_row(&rows_model, card_id, entity, false, None, 0);
+                // A select tile lists its options on a tap, so its row carries the control.
+                let interactive = domain::is_select(entity.domain());
+                self.push_row(&rows_model, card_id, entity, interactive, None, 0);
                 for f in features {
                     if matches!(f, Feature::Unknown(name) if { tracing::info!("ignoring unsupported tile feature {name}"); true })
                     {
@@ -1056,6 +1127,53 @@ impl Builder<'_> {
                     self.media.push(entity.entity_id.clone());
                 }
             }
+            CardKind::Picture {
+                image,
+                entity,
+                target,
+                action,
+            } => {
+                leaf.kind = 14;
+                // Until the image arrives: a 16:9 frame (album art and cameras are
+                // the common pictures; this avoids a jump for most of them).
+                leaf.aspect = 9.0 / 16.0;
+                let key: Arc<str> = match (entity, image) {
+                    (Some(e), _) => e.entity_id.clone(),
+                    (None, Some(url)) => format!("picture:{url}").into(),
+                    (None, None) => Arc::from(""),
+                };
+                let row_key = format!("card:{card_id}");
+                if action.is_some() {
+                    let on = target.as_ref().or(entity.as_ref());
+                    self.cards[card_id].row_actions.insert(
+                        row_key.clone(),
+                        (on.map(|e| e.entity_id.clone()), action.clone()),
+                    );
+                }
+                rows_model.push(RowData {
+                    entity_id: row_key.into(),
+                    // Tappable: a pressed state and a tap runs the action.
+                    active: action.is_some(),
+                    ..RowData::default()
+                });
+                fill_picture(&mut leaf, self.ctx.artworks.get(&key));
+                if !key.is_empty() {
+                    if let Some(slot) = &slot {
+                        self.index
+                            .entry(key.clone())
+                            .or_default()
+                            .push(RowRef::Picture { slot: slot.clone() });
+                    }
+                    let url = if entity.is_some() {
+                        None
+                    } else {
+                        image.clone()
+                    };
+                    if !self.pictures.iter().any(|(k, _)| *k == key) {
+                        self.pictures.push((key, url));
+                    }
+                }
+            }
             CardKind::Map {
                 entities,
                 zoom,
@@ -1089,6 +1207,39 @@ impl Builder<'_> {
                         height,
                     });
                 }
+            }
+            CardKind::CoverWall {
+                entity,
+                now_playing,
+                topic,
+                tile,
+                names,
+            } => {
+                leaf.kind = 13;
+                leaf.min = *tile as f32;
+                leaf.show_name = *names;
+                let tiles = Rc::new(VecModel::from(Vec::<crate::WallTile>::new()));
+                leaf.tiles = ModelRc::from(tiles.clone());
+                let wall = self.walls.len();
+                for id in [&entity.entity_id, &now_playing.entity_id] {
+                    self.index
+                        .entry(id.clone())
+                        .or_default()
+                        .push(RowRef::Wall { wall });
+                }
+                self.walls.push(WallCard {
+                    card_id,
+                    slot: slot.clone(),
+                    tiles,
+                    entity: entity.clone(),
+                    now_playing: now_playing.clone(),
+                    topic: topic.clone(),
+                    items: Vec::new(),
+                    urls: Vec::new(),
+                    current: None,
+                    visible: None,
+                    filled: false,
+                });
             }
             CardKind::Unsupported { entities } => {
                 leaf.kind = 8;
@@ -1361,6 +1512,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::Press => ControlKind::Press,
         Control::Run => ControlKind::Run,
         Control::Install => ControlKind::Install,
+        Control::Select => ControlKind::Select,
     }
 }
 
@@ -1453,6 +1605,9 @@ pub fn fill_feature(
         f.step = sl.step as f32;
         f.unit = sl.unit.as_ref().into();
     }
+    if let Feature::SelectOptions = feature {
+        f.label = st.map(|s| s.state.as_str()).unwrap_or("—").into();
+    }
     if let Feature::Button { action_name } = feature {
         f.label = action_name.as_deref().unwrap_or("").into();
     }
@@ -1496,6 +1651,75 @@ mod tests {
         let no_mute = EntityState::new("on").with_attr("supported_features", json!(4));
         fill_feature(&mut f, &entity, &feature, Some(&no_mute));
         assert!(f.available && !f.can_mute && !f.muted);
+    }
+
+    #[test]
+    fn select_rows_and_feature() {
+        let entity = EntityRef::new("select.apple_music_repeat");
+        let st = EntityState::new("all")
+            .with_attr("friendly_name", json!("Repeat"))
+            .with_attr("options", json!(["off", "one", "all"]));
+        let spec = RowSpec {
+            entity: entity.clone(),
+            interactive: true,
+            action_name: None,
+            attribute: None,
+            hide: None,
+        };
+        let mut row = RowData::default();
+        fill_row(&mut row, &spec, Some(&st), &IconResolver::default(), None);
+        assert_eq!(row.control, ControlKind::Select);
+        assert_eq!(row.state_text, "all");
+        assert_eq!(row.glyph, glyph_str("mdi:format-list-bulleted"));
+        assert!(!row.active);
+        let mut f = FeatureData::default();
+        fill_feature(&mut f, &entity, &Feature::SelectOptions, Some(&st));
+        assert_eq!(f.kind, ControlKind::Select);
+        assert_eq!(f.label, "all");
+        assert!(f.available);
+    }
+
+    #[test]
+    fn cover_wall_card_is_built() {
+        let cfg = hada_core::lovelace::LovelaceConfig::from_yaml_str(include_str!(
+            "../../../tests/fixtures/dashboard.yaml"
+        ))
+        .unwrap();
+        let dash = hada_core::normalise::normalise(&cfg);
+        let store = StateStore::new();
+        let icons = IconResolver::default();
+        let artworks = HashMap::new();
+        let built = build(
+            &dash,
+            Ctx {
+                store: &store,
+                icons: &icons,
+                translations: None,
+                locale: &LOCALE_IT,
+                artworks: &artworks,
+            },
+            900.0,
+        );
+        assert_eq!(built.walls.len(), 1);
+        let w = &built.walls[0];
+        assert_eq!(&*w.entity.entity_id, "sensor.apple_music_albums");
+        assert_eq!(w.topic, hada_core::wall::DEFAULT_TOPIC);
+        assert_eq!(w.tiles.row_count(), 0, "tiles come with the state");
+        // Both sensors lead back to the wall.
+        for id in [
+            "sensor.apple_music_albums",
+            "sensor.apple_music_now_playing",
+        ] {
+            assert!(built.index[id]
+                .iter()
+                .any(|r| matches!(r, RowRef::Wall { wall: 0 })));
+        }
+        let mut leaf = LeafCard::default();
+        w.slot.as_ref().unwrap().update(|l| leaf = l.clone());
+        assert_eq!(leaf.kind, 13);
+        assert_eq!(leaf.min, 120.0);
+        assert!(leaf.show_name);
+        assert_eq!(leaf.title, "Albums");
     }
 
     #[test]

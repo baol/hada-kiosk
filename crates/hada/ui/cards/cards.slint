@@ -1,11 +1,33 @@
 import { Theme } from "../theme.slint";
-import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, IconButton, Card, CardTitle } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker } from "../types.slint";
+import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
+import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile } from "../types.slint";
+
+// The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
+export global Picker {
+    in-out property <bool> open;
+    in-out property <string> entity-id;
+    in-out property <string> title;
+    in-out property <[string]> options;
+    in-out property <int> current: -1;
+}
+
+// Height of the window, for cards that need to know what is on screen.
+export global Viewport {
+    in-out property <length> height: 600px;
+}
 
 // Shared action signal; every card re-emits through this global so the root
 // only has to wire one callback.
 export global Actions {
     callback action(entity-id: string, kind: ActionKind, value: float, card-id: int);
+    // A select / input_select was tapped: Rust fills `Picker` with its options.
+    callback open-select(entity-id: string);
+    // An option was chosen in the picker.
+    callback select-option(entity-id: string, option: string);
+    // Cover wall: a cover was tapped.
+    callback wall-play(card-id: int, index: int);
+    // Cover wall: tiles `first`..=`last` are on screen (Rust fetches their covers).
+    callback wall-visible(card-id: int, first: int, last: int);
     // Sliders report their SliderKind; map it to the matching ActionKind.
     public function slider(entity-id: string, kind: SliderKind, value: float, card-id: int) {
         if (kind == SliderKind.brightness-pct) { self.action(entity-id, ActionKind.set-brightness, value, card-id); }
@@ -60,6 +82,12 @@ component RowControl {
             accent: true;
             enabled: !root.data.unavailable && !root.data.pending;
             clicked => { Actions.action(root.data.entity-id, ActionKind.install, 0, root.card-id); }
+        }
+        if root.data.control == ControlKind.select: SelectChip {
+            text: root.data.state-text;
+            enabled: !root.data.unavailable;
+            pending: root.data.pending;
+            clicked => { Actions.open-select(root.data.entity-id); }
         }
         if root.data.control == ControlKind.none || root.data.control == ControlKind.slider: StateText {
             text: root.data.state-text;
@@ -204,6 +232,13 @@ component FeatureRow {
             enabled: root.feature.available;
             clicked => { Actions.action(root.feature.entity-id, ActionKind.run, 0, root.card-id); }
         }
+        if root.feature.kind == ControlKind.select: SelectChip {
+            text: root.feature.label;
+            wide: true;
+            enabled: root.feature.available;
+            pending: root.feature.pending;
+            clicked => { Actions.open-select(root.feature.entity-id); }
+        }
         if root.feature.kind == ControlKind.install: IconButton {
             label: "Install update";
             accent: true;
@@ -280,6 +315,15 @@ export component TileCard inherits Card {
         enabled: !root.main.unavailable;
         clicked => { Actions.action(root.main.entity-id, ActionKind.toggle, 0, root.card.card-id); }
     }
+    // A select tile lists its options on a tap, as HA's more-info dialog would.
+    if root.main.control == ControlKind.select: TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: min(64px, parent.height);
+        enabled: !root.main.unavailable;
+        clicked => { Actions.open-select(root.main.entity-id); }
+    }
 }
 
 export component EntitiesCard inherits Card {
@@ -336,6 +380,10 @@ component GlanceItem {
     if root.item.control == ControlKind.toggle || root.item.control == ControlKind.run || root.item.control == ControlKind.press: TouchArea {
         enabled: !root.item.unavailable;
         clicked => { Actions.action(root.item.entity-id, ActionKind.toggle, 0, root.card-id); }
+    }
+    if root.item.control == ControlKind.select: TouchArea {
+        enabled: !root.item.unavailable;
+        clicked => { Actions.open-select(root.item.entity-id); }
     }
 }
 
@@ -824,6 +872,166 @@ export component MediaCard inherits Card {
     }
 }
 
+// One cover of a cover wall: square cover (or the first letter), 2 lines of
+// name and 1 of artist. Tiles away from the screen are empty shells.
+component WallTileView {
+    in property <WallTile> tile;
+    in property <bool> live;
+    in property <bool> names;
+    callback clicked();
+    if root.live: Rectangle {
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.width;
+            border-radius: 8px;
+            background: Theme.card-raised;
+            clip: true;
+            opacity: ta.pressed ? 0.6 : 1;
+            if root.tile.has-cover: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.tile.cover;
+                image-fit: cover;
+            }
+            if !root.tile.has-cover: Text {
+                text: root.tile.initial;
+                color: Theme.text-dim;
+                font-size: root.width * 0.28;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        // Ring around the cover playing now.
+        if root.tile.current: Rectangle {
+            x: -3px;
+            y: -3px;
+            width: root.width + 6px;
+            height: root.width + 6px;
+            border-radius: 10px;
+            border-width: 3px;
+            border-color: Theme.accent;
+        }
+        if root.names: VerticalLayout {
+            x: 0;
+            y: root.width + 4px;
+            width: root.width;
+            height: root.height - root.width - 4px;
+            alignment: start;
+            spacing: 1px;
+            // At most two lines, measured with the font in use: a longer name is
+            // elided at the end of the second line.
+            Rectangle {
+                height: min(name.preferred-height, 2 * line.preferred-height);
+                clip: true;
+                line := Text {
+                    visible: false;
+                    text: "X";
+                    font-size: Theme.font-s;
+                }
+                name := Text {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    vertical-alignment: top;
+                    text: root.tile.name;
+                    color: root.tile.current ? Theme.accent : Theme.text;
+                    font-size: Theme.font-s;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+            }
+            if root.tile.artist != "": Text {
+                text: root.tile.artist;
+                color: Theme.text-dim;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        ta := TouchArea { clicked => { root.clicked(); } }
+    }
+}
+
+// `custom:apple-music-wall-card`: tiles placed by index (no layout to solve, so
+// a long wall stays cheap). Only rows near the screen draw their content, and
+// Rust is told which tiles are on screen to fetch their covers.
+export component WallCard inherits Card {
+    in property <LeafCard> card;
+    property <length> gap: 10px;
+    property <length> head: 48px;
+    property <length> min-tile: max(48px, root.card.min * 1px);
+    property <length> inner: root.width - 2 * Theme.pad;
+    property <int> cols: max(1, floor((root.inner + root.gap) / (root.min-tile + root.gap)));
+    property <length> tile-w: (root.inner - (root.cols - 1) * root.gap) / root.cols;
+    property <length> tile-h: root.tile-w + (root.card.show-name ? 62px : 0px);
+    property <length> pitch: root.tile-h + root.gap;
+    property <int> rows: ceil(root.card.tiles.length / root.cols);
+    property <length> grid-h: root.rows > 0 ? root.rows * root.pitch - root.gap : 0px;
+    // Window position of the first row: rows above the window or below it are off screen.
+    property <length> grid-top: root.absolute-position.y + Theme.pad + root.head;
+    property <int> first-row: max(0, floor(-root.grid-top / root.pitch));
+    property <int> last-row: min(root.rows - 1, floor((Viewport.height - root.grid-top) / root.pitch));
+    property <int> first: root.first-row * root.cols;
+    property <int> last: min(root.card.tiles.length - 1, (root.last-row + 1) * root.cols - 1);
+    function report() { Actions.wall-visible(root.card.card-id, root.first, root.last); }
+    changed first => { root.report(); }
+    changed last => { root.report(); }
+    init => { root.report(); }
+    height: Theme.pad * 2 + root.head + root.grid-h + (root.card.detail != "" ? 40px : 0px);
+    // The software renderer keeps a rounded rectangle's clipping in 16 bits, so a
+    // card background taller than ~32000 physical px (a wall of hundreds of covers)
+    // wraps and panics. Draw the background only around the window instead: its
+    // corners are real at the card's ends and off screen everywhere else.
+    background: transparent;
+    border-radius: 0;
+    property <length> bg-top: max(0px, -root.absolute-position.y - 100px);
+    property <length> bg-bottom: min(root.height, Viewport.height - root.absolute-position.y + 100px);
+    if root.bg-bottom > root.bg-top: Rectangle {
+        x: 0;
+        y: root.bg-top;
+        width: root.width;
+        height: root.bg-bottom - root.bg-top;
+        background: Theme.card;
+        border-radius: Theme.radius;
+    }
+    HorizontalLayout {
+        x: Theme.pad;
+        y: Theme.pad;
+        width: root.inner;
+        height: root.head - 8px;
+        spacing: 8px;
+        CardTitle { text: root.card.title; horizontal-stretch: 1; }
+        Text {
+            text: root.card.subtitle;
+            color: Theme.text-dim;
+            font-size: Theme.font-s;
+            vertical-alignment: center;
+        }
+    }
+    if root.card.detail != "": Text {
+        x: Theme.pad;
+        y: Theme.pad + root.head;
+        width: root.inner;
+        height: 32px;
+        text: root.card.detail;
+        color: Theme.text-dim;
+        vertical-alignment: center;
+    }
+    for t[i] in root.card.tiles: WallTileView {
+        x: Theme.pad + mod(i, root.cols) * (root.tile-w + root.gap);
+        y: Theme.pad + root.head + floor(i / root.cols) * root.pitch;
+        width: root.tile-w;
+        height: root.tile-h;
+        tile: t;
+        names: root.card.show-name;
+        // One row of margin each way, so tiles are ready before they scroll in.
+        live: floor(i / root.cols) >= root.first-row - 1 && floor(i / root.cols) <= root.last-row + 1;
+        clicked => { Actions.wall-play(root.card.card-id, i); }
+    }
+}
+
 export component MarkdownCard inherits Card {
     in property <LeafCard> card;
     VerticalLayout {
@@ -857,6 +1065,26 @@ export component ButtonCard inherits Card {
         }
     }
     ta := TouchArea {
+        clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+    }
+}
+
+// `picture`: the image across the card's width at its own aspect ratio; a tap
+// runs the configured tap_action (rows[0] holds the action key).
+export component PictureCard inherits Card {
+    in property <LeafCard> card;
+    property <RowData> main: root.card.rows[0];
+    clip: true;
+    height: self.width * (root.card.aspect > 0 ? root.card.aspect : 0.5625);
+    if root.card.has-artwork: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.card.artwork;
+        image-fit: fill;
+        opacity: ta.pressed ? 0.7 : 1;
+    }
+    ta := TouchArea {
+        enabled: root.main.active;
         clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
     }
 }
@@ -903,6 +1131,8 @@ export component LeafCardView inherits VerticalLayout {
     if root.card.kind == 10: WeatherCard { card: root.card; }
     if root.card.kind == 11: MediaCard { card: root.card; }
     if root.card.kind == 12: MapCard { card: root.card; }
+    if root.card.kind == 13: WallCard { card: root.card; }
+    if root.card.kind == 14: PictureCard { card: root.card; }
 }
 
 // A `grid` card: children in rows of `grid-columns` (positions from Rust).

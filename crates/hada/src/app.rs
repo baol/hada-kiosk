@@ -2,11 +2,11 @@
 //! events to them and turns UI actions into service calls.
 
 use crate::build_ui::{self, Built, CardSlot, Ctx, RowRef};
-use crate::{ActionKind, Actions, AppWindow};
+use crate::{ActionKind, Actions, AppWindow, Picker};
 use hada_core::actions::{header_toggle, Action, EntityAction};
 use hada_core::ha::{HaCommand, HaEvent};
 use hada_core::icons::{IconResolver, IconResources};
-use hada_core::model::{ActionSpec, Dashboard};
+use hada_core::model::{ActionSpec, Dashboard, EntityRef};
 use hada_core::state::StateStore;
 use hada_core::timefmt::Locale;
 use hada_core::translations::Translations;
@@ -66,7 +66,18 @@ pub struct App {
     tile_cache: Option<std::path::PathBuf>,
     /// Map requests made without a network thread (served by the screenshot mode).
     pub map_queue: Vec<HaCommand>,
+    /// Decoded cover-wall thumbnails by URL, bounded so long walls fit old tablets.
+    covers: hada_core::wall::Lru<String, slint::Image>,
+    /// Cover URLs asked for and not answered yet.
+    covers_requested: std::collections::HashSet<String>,
+    /// Cover requests made without a network thread (served by the screenshot mode).
+    pub cover_queue: Vec<String>,
 }
+
+/// Covers kept decoded: 240 × 160² × 4 bytes ≈ 25 MB at most, several screens' worth.
+const COVER_CACHE: usize = 240;
+/// Tiles before and after the visible ones whose covers are fetched too.
+const COVER_MARGIN: usize = 12;
 
 impl App {
     /// Create the state, install it in the thread-local and wire the UI callbacks.
@@ -123,12 +134,29 @@ impl App {
             map_images: std::collections::HashMap::new(),
             tile_cache,
             map_queue: Vec::new(),
+            covers: hada_core::wall::Lru::new(COVER_CACHE),
+            covers_requested: std::collections::HashSet::new(),
+            cover_queue: Vec::new(),
         }));
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
         ui.global::<Actions>()
             .on_action(|entity_id, kind, value, card_id| {
                 with_app(|app| app.on_action(entity_id.as_str(), kind, value, card_id));
+            });
+        ui.global::<Actions>().on_open_select(|entity_id| {
+            with_app(|app| app.open_select(entity_id.as_str()));
+        });
+        ui.global::<Actions>()
+            .on_select_option(|entity_id, option| {
+                with_app(|app| app.select_option(entity_id.as_str(), option.as_str()));
+            });
+        ui.global::<Actions>().on_wall_play(|card_id, index| {
+            with_app(|app| app.wall_play(card_id, index));
+        });
+        ui.global::<Actions>()
+            .on_wall_visible(|card_id, first, last| {
+                with_app(|app| app.wall_visible(card_id, first, last));
             });
         ui.on_relayout(|width| {
             with_app(|app| app.on_relayout(width));
@@ -234,6 +262,7 @@ impl App {
                     }
                 }
             }
+            HaEvent::Cover { url, image } => self.set_cover(url, image),
             HaEvent::Map { key, view, image } => {
                 if self.map_requested.get(&key) == Some(&view) {
                     match image {
@@ -352,6 +381,26 @@ impl App {
         for key in keys {
             self.update_map(&key);
         }
+        let walls = self.built.as_ref().map_or(0, |b| b.walls.len());
+        for i in 0..walls {
+            self.update_wall(i);
+        }
+        let pictures = self
+            .built
+            .as_ref()
+            .map(|b| b.pictures.clone())
+            .unwrap_or_default();
+        let base = self.base_url.clone().unwrap_or_default();
+        for (key, url) in pictures {
+            match url {
+                Some(url) => {
+                    if let Some(url) = hada_core::media::absolute_url(&base, &url) {
+                        self.request_image(&key, url, hada_core::artwork::PICTURE_SIDE);
+                    }
+                }
+                None => self.update_artwork(&key),
+            }
+        }
         // A rebuilt calendar card starts empty; refill it from the last fetch.
         for (entity_id, events) in self.calendar_events.clone() {
             self.handle(HaEvent::Calendar { entity_id, events });
@@ -397,7 +446,7 @@ impl App {
         let mut rebuild = false;
         for (i, v) in built.views.iter_mut().enumerate() {
             if let Some(cards) = &v.masonry {
-                let n = build_ui::masonry_columns(width);
+                let n = build_ui::view_columns(v.panel, width);
                 if v.columns != n {
                     v.columns = n;
                     v.rows_model.set_vec(build_ui::masonry_rows(cards, n));
@@ -442,10 +491,19 @@ impl App {
     /// Ask for the artwork when a player's picture URL changed.
     fn update_artwork(&mut self, id: &Arc<str>) {
         let base = self.base_url.clone().unwrap_or_default();
-        let url = self
-            .store
-            .get(id)
-            .and_then(|st| hada_core::media::artwork_url(&base, st));
+        let picture = self.built.as_ref().is_some_and(|b| b.is_picture_entity(id));
+        let url = self.store.get(id).and_then(|st| {
+            if picture {
+                hada_core::media::picture_url(&base, st)
+            } else {
+                hada_core::media::artwork_url(&base, st)
+            }
+        });
+        let max_side = if picture {
+            hada_core::artwork::PICTURE_SIDE
+        } else {
+            hada_core::artwork::MAX_SIDE
+        };
         match url {
             Some(url) if self.artwork_urls.get(id) != Some(&url) => {
                 self.artwork_urls.insert(id.clone(), url.clone());
@@ -454,6 +512,7 @@ impl App {
                     let _ = tx.send(HaCommand::FetchArtwork {
                         entity_id: id.to_string(),
                         url,
+                        max_side,
                     });
                 }
             }
@@ -480,8 +539,67 @@ impl App {
         }
     }
 
+    /// Show the options of a select in the picker.
+    pub fn open_select(&mut self, entity_id: &str) {
+        let Some(ui) = self.ui() else { return };
+        let picker = ui.global::<Picker>();
+        picker.set_entity_id(entity_id.into());
+        self.fill_picker(&ui);
+        picker.set_open(true);
+    }
+
+    /// Picker contents from the entity's state (also while open, when it changes).
+    fn fill_picker(&self, ui: &AppWindow) {
+        let picker = ui.global::<Picker>();
+        let id = picker.get_entity_id();
+        let st = self.store.get(id.as_str());
+        let options = st
+            .map(hada_core::domain::select_options)
+            .unwrap_or_default();
+        let current = st
+            .and_then(|s| options.iter().position(|o| *o == s.state))
+            .map_or(-1, |i| i as i32);
+        let name = self
+            .dashboard_name(id.as_str())
+            .unwrap_or_else(|| build_ui::display_name(&EntityRef::new(id.as_str()), st));
+        picker.set_title(name.into());
+        let model: Vec<slint::SharedString> = options.iter().map(|o| o.as_str().into()).collect();
+        picker.set_options(ModelRc::new(VecModel::from(model)));
+        picker.set_current(current);
+    }
+
+    /// The name the dashboard gives an entity (`name:` in a card), if any.
+    fn dashboard_name(&self, id: &str) -> Option<String> {
+        let refs = self.built.as_ref()?.index.get(id)?;
+        refs.iter().find_map(|r| match r {
+            RowRef::Row { spec, .. } => spec.entity.name.clone(),
+            _ => None,
+        })
+    }
+
+    fn select_option(&mut self, entity_id: &str, option: &str) {
+        let ea = EntityAction::new(entity_id, Action::SelectOption(option.to_string()));
+        match ea.to_service_call() {
+            Some(call) => {
+                self.mark_pending(&ea.entity_id);
+                self.send(call);
+            }
+            None => tracing::warn!("{entity_id} is not a select"),
+        }
+    }
+
     fn refresh_entity(&mut self, id: &Arc<str>) {
-        if self.built.as_ref().is_some_and(|b| b.media.contains(id)) {
+        if let Some(ui) = self.ui() {
+            let picker = ui.global::<Picker>();
+            if picker.get_open() && picker.get_entity_id().as_str() == &**id {
+                self.fill_picker(&ui);
+            }
+        }
+        if self
+            .built
+            .as_ref()
+            .is_some_and(|b| b.media.contains(id) || b.is_picture_entity(id))
+        {
             self.update_artwork(id);
         }
         let Some(built) = &self.built else { return };
@@ -490,9 +608,11 @@ impl App {
         };
         let st = self.store.get(id);
         let mut maps = Vec::new();
+        let mut walls = Vec::new();
         for r in refs {
             match r {
                 RowRef::Map { key } => maps.push(key.clone()),
+                RowRef::Wall { wall } => walls.push(*wall),
                 RowRef::Row { model, index, spec } => {
                     if let Some(mut row) = model.row_data(*index) {
                         let keep_id = row.entity_id.clone();
@@ -541,6 +661,9 @@ impl App {
                         self.translations.as_ref(),
                     )
                 }),
+                RowRef::Picture { slot } => {
+                    slot.update(|leaf| build_ui::fill_picture(leaf, self.artworks.get(id)))
+                }
                 RowRef::Media { slot, entity } => slot.update(|leaf| {
                     build_ui::fill_media(
                         leaf,
@@ -556,6 +679,171 @@ impl App {
         }
         for key in maps {
             self.update_map(&key);
+        }
+        for wall in walls {
+            self.update_wall(wall);
+        }
+    }
+
+    /// Bring a cover wall up to date: rebuild its tiles when `items` changed,
+    /// else only move the now-playing ring.
+    fn update_wall(&mut self, i: usize) {
+        use hada_core::wall;
+        let Some(w) = self.built.as_mut().and_then(|b| b.walls.get_mut(i)) else {
+            return;
+        };
+        let st = self.store.get(&w.entity.entity_id);
+        let current = wall::current_id(self.store.get(&w.now_playing.entity_id));
+        // Compare first: the list is long and changes rarely.
+        let items = st.map(wall::items).unwrap_or_default();
+        if !w.filled || items != w.items {
+            w.filled = true;
+            w.urls = items.iter().map(wall::WallItem::thumb_url).collect();
+            let tiles: Vec<crate::WallTile> = items
+                .iter()
+                .zip(&w.urls)
+                .map(|(it, url)| {
+                    let cover = url.as_ref().and_then(|u| self.covers.get(u)).cloned();
+                    crate::WallTile {
+                        name: it.name.as_str().into(),
+                        artist: it.artist.as_deref().unwrap_or("").into(),
+                        initial: it.initial().into(),
+                        has_cover: cover.is_some(),
+                        cover: cover.unwrap_or_default(),
+                        current: current.as_deref() == Some(it.id.as_str()),
+                    }
+                })
+                .collect();
+            tracing::info!("cover wall {}: {} items", w.entity.entity_id, items.len());
+            w.items = items;
+            w.tiles.set_vec(tiles);
+            w.current = current;
+            let count = w.items.len();
+            let empty = match st {
+                _ if count > 0 => String::new(),
+                Some(_) => "Nothing here yet — the library is still loading.".into(),
+                None => format!("Entity {} not found.", w.entity.entity_id),
+            };
+            if let Some(slot) = &w.slot {
+                slot.update(|leaf| {
+                    leaf.subtitle = if count > 0 {
+                        count.to_string().into()
+                    } else {
+                        Default::default()
+                    };
+                    leaf.detail = empty.as_str().into();
+                });
+            }
+            self.request_covers(i);
+        } else if current != w.current {
+            let old = std::mem::replace(&mut w.current, current.clone());
+            for (idx, it) in w.items.iter().enumerate() {
+                let id = Some(it.id.as_str());
+                if id == old.as_deref() || id == current.as_deref() {
+                    if let Some(mut t) = w.tiles.row_data(idx) {
+                        t.current = id == current.as_deref();
+                        w.tiles.set_row_data(idx, t);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The card reports the tiles on screen.
+    fn wall_visible(&mut self, card_id: i32, first: i32, last: i32) {
+        let Some(i) = self
+            .built
+            .as_ref()
+            .and_then(|b| b.walls.iter().position(|w| w.card_id as i32 == card_id))
+        else {
+            return;
+        };
+        if let Some(w) = self.built.as_mut().map(|b| &mut b.walls[i]) {
+            w.visible = (last >= first && first >= 0).then_some((first as usize, last as usize));
+        }
+        self.request_covers(i);
+    }
+
+    /// Fetch the covers of the tiles on screen (and a few around them) that are
+    /// not decoded yet; show the ones that are.
+    fn request_covers(&mut self, i: usize) {
+        let Some(w) = self.built.as_ref().and_then(|b| b.walls.get(i)) else {
+            return;
+        };
+        if w.urls.is_empty() {
+            return;
+        }
+        // Before the card says what is on screen, the top of the wall.
+        let (first, last) = w.visible.unwrap_or((0, 2 * COVER_MARGIN));
+        let range = first.saturating_sub(COVER_MARGIN)..(last + COVER_MARGIN + 1).min(w.urls.len());
+        let mut fetch = Vec::new();
+        for idx in range {
+            let Some(url) = &w.urls[idx] else { continue };
+            match self.covers.get(url) {
+                Some(img) => {
+                    if let Some(mut t) = w.tiles.row_data(idx) {
+                        if !t.has_cover {
+                            t.cover = img.clone();
+                            t.has_cover = true;
+                            w.tiles.set_row_data(idx, t);
+                        }
+                    }
+                }
+                None if !self.covers_requested.contains(url) => fetch.push(url.clone()),
+                None => {}
+            }
+        }
+        for url in fetch {
+            self.covers_requested.insert(url.clone());
+            match &self.cmd_tx {
+                Some(tx) => {
+                    let _ = tx.send(HaCommand::FetchCover { url });
+                }
+                None => self.cover_queue.push(url),
+            }
+        }
+    }
+
+    /// A cover arrived (or failed): show it on every tile with this URL, and
+    /// blank the tiles whose cover dropped out of the cache.
+    pub fn set_cover(&mut self, url: String, image: Option<hada_core::artwork::Artwork>) {
+        self.covers_requested.remove(&url);
+        let Some(a) = image else { return };
+        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+            &a.rgba, a.width, a.height,
+        );
+        let img = slint::Image::from_rgba8(buf);
+        let evicted = self.covers.insert(url.clone(), img.clone());
+        let Some(b) = &self.built else { return };
+        for w in &b.walls {
+            for (idx, u) in w.urls.iter().enumerate() {
+                let Some(u) = u else { continue };
+                let show = if *u == url {
+                    Some(img.clone())
+                } else if evicted.contains(u) {
+                    None
+                } else {
+                    continue;
+                };
+                if let Some(mut t) = w.tiles.row_data(idx) {
+                    t.has_cover = show.is_some();
+                    t.cover = show.unwrap_or_default();
+                    w.tiles.set_row_data(idx, t);
+                }
+            }
+        }
+    }
+
+    /// A cover was tapped: publish it to apple-music-mqtt's play topic.
+    fn wall_play(&mut self, card_id: i32, index: i32) {
+        let call = self.built.as_ref().and_then(|b| {
+            let w = b.walls.iter().find(|w| w.card_id as i32 == card_id)?;
+            let item = w.items.get(usize::try_from(index).ok()?)?;
+            tracing::info!("cover wall: play {} {:?}", item.kind, item.name);
+            Some(hada_core::wall::play_call(&w.topic, item))
+        });
+        if let Some(call) = call {
+            self.send(call);
         }
     }
 
@@ -608,7 +896,7 @@ impl App {
             });
         }
         for (id, url) in pictures {
-            self.request_picture(&id, url);
+            self.request_image(&id, url, hada_core::artwork::MAX_SIDE);
         }
         let points: Vec<(f64, f64)> = spots.iter().map(|s| (s.lat, s.lon)).collect();
         if let Some(view) = map::fit(&points, card.zoom, card.width, card.height) {
@@ -667,16 +955,19 @@ impl App {
         });
     }
 
-    /// Fetch a person's picture for the map markers (once per URL).
-    fn request_picture(&mut self, id: &Arc<str>, url: String) {
+    /// Fetch an image stored under `id` (a person's picture for the map markers,
+    /// a picture card's fixed image), once per URL.
+    fn request_image(&mut self, id: &Arc<str>, url: String, max_side: u32) {
         if self.artwork_urls.get(id) == Some(&url) {
             return;
         }
         self.artwork_urls.insert(id.clone(), url.clone());
         if let Some(tx) = &self.cmd_tx {
+            tracing::info!("fetching image for {id}");
             let _ = tx.send(HaCommand::FetchArtwork {
                 entity_id: id.to_string(),
                 url,
+                max_side,
             });
         }
     }
@@ -703,7 +994,9 @@ impl App {
                 RowRef::Header { .. }
                 | RowRef::Weather { .. }
                 | RowRef::Media { .. }
-                | RowRef::Map { .. } => {}
+                | RowRef::Map { .. }
+                | RowRef::Wall { .. }
+                | RowRef::Picture { .. } => {}
             }
         }
         // Clear the pending marker if no state change arrives in time.

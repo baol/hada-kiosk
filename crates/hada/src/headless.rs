@@ -35,6 +35,25 @@ pub fn install(width: u32, height: u32) -> Result<(), slint::platform::SetPlatfo
     }))
 }
 
+/// Lay out and draw the scene once without saving it, so the components exist
+/// and have reported what they show (cover walls ask for their covers then).
+pub fn prerender(width: u32, height: u32) -> anyhow::Result<()> {
+    let window = WINDOW
+        .with(|w| w.borrow().clone())
+        .ok_or_else(|| anyhow::anyhow!("headless platform has no window"))?;
+    window.set_size(PhysicalSize::new(width, height));
+    window.show()?;
+    let mut pixels = vec![Rgb8Pixel::default(); (width * height) as usize];
+    for _ in 0..2 {
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, width as usize);
+        });
+    }
+    Ok(())
+}
+
 /// Render the current scene at `width`×`height` and write it as PNG.
 pub fn render_png(width: u32, height: u32, out: &Path) -> anyhow::Result<()> {
     let window = WINDOW.with(|w| w.borrow().clone()).ok_or_else(|| {

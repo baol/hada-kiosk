@@ -31,6 +31,8 @@ pub struct View {
 pub enum Layout {
     /// Classic masonry view: cards flow into N columns.
     Masonry(Vec<CardNode>),
+    /// `type: panel` view: its first card alone, across the whole width.
+    Panel(Vec<CardNode>),
     /// `type: sections` view.
     Sections {
         max_columns: u32,
@@ -167,8 +169,29 @@ pub enum CardKind {
     Media {
         entity: EntityRef,
     },
-    /// A card type we do not render natively (map, …).
-    /// Entities are still listed so the UI can show their state.
+    /// `custom:apple-music-wall-card`: covers from a sensor's `items`; a tap
+    /// publishes the item to apple-music-mqtt's play topic.
+    CoverWall {
+        /// Sensor whose `items` attribute lists the covers.
+        entity: EntityRef,
+        /// Sensor whose `source_id` attribute is the id of the item playing.
+        now_playing: EntityRef,
+        topic: String,
+        /// Minimum tile width (logical px).
+        tile: u32,
+        /// Name and artist under the covers.
+        names: bool,
+    },
+    /// `picture` card: an image from a URL or an `image_entity`'s picture.
+    Picture {
+        /// `image`: an absolute URL or a path on Home Assistant (`/local/…`).
+        image: Option<String>,
+        /// `image_entity`: an image (or person) entity whose `entity_picture` is shown.
+        entity: Option<EntityRef>,
+        /// `entity`: what a `toggle` tap acts on (else the image entity).
+        target: Option<EntityRef>,
+        action: Option<ActionSpec>,
+    },
     Map {
         /// People, device trackers and zones with `latitude`/`longitude`.
         entities: Vec<EntityRef>,
@@ -235,6 +258,8 @@ pub enum Feature {
     UpdateActions,
     /// `media-player-volume-slider`: volume slider, plus mute when supported.
     MediaPlayerVolumeSlider,
+    /// `select-options`: the current option; a tap lists the others.
+    SelectOptions,
     Button {
         action_name: Option<String>,
     },
@@ -269,7 +294,9 @@ impl Dashboard {
                 out.insert(b.entity.entity_id.clone());
             }
             match &v.layout {
-                Layout::Masonry(cards) => cards.iter().for_each(|c| c.collect_entities(&mut out)),
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| c.collect_entities(&mut out))
+                }
                 Layout::Sections { sections, .. } => sections
                     .iter()
                     .flat_map(|s| s.cards.iter())
@@ -326,10 +353,23 @@ impl CardNode {
                 out.insert(e.entity_id.clone());
             }),
             CardKind::Grid { cards, .. } => cards.iter().for_each(|c| c.collect_entities(out)),
+            CardKind::CoverWall {
+                entity,
+                now_playing,
+                ..
+            } => {
+                out.insert(entity.entity_id.clone());
+                out.insert(now_playing.entity_id.clone());
+            }
             CardKind::Button {
                 entity: Some(e), ..
             } => {
                 out.insert(e.entity_id.clone());
+            }
+            CardKind::Picture { entity, target, .. } => {
+                for e in [entity, target].into_iter().flatten() {
+                    out.insert(e.entity_id.clone());
+                }
             }
             CardKind::Button { entity: None, .. } | CardKind::Markdown { .. } => {}
         }
@@ -364,6 +404,8 @@ impl CardNode {
                 ..
             } => 2 * u32::from(*show_current) + 2 * u32::from(*show_forecast),
             CardKind::Media { .. } => 4,
+            CardKind::CoverWall { .. } => 8,
+            CardKind::Picture { .. } => 5,
             CardKind::Map { aspect, .. } => (6.0 * aspect).round().max(2.0) as u32,
             CardKind::Unsupported { .. } => 2,
         }
@@ -411,7 +453,9 @@ impl Dashboard {
         let mut out = std::collections::BTreeMap::new();
         for v in &self.views {
             match &v.layout {
-                Layout::Masonry(cards) => cards.iter().for_each(|c| c.collect_calendars(&mut out)),
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| c.collect_calendars(&mut out))
+                }
                 Layout::Sections { sections, .. } => sections
                     .iter()
                     .flat_map(|s| s.cards.iter())
@@ -426,7 +470,9 @@ impl Dashboard {
         let mut out = std::collections::BTreeMap::new();
         for v in &self.views {
             match &v.layout {
-                Layout::Masonry(cards) => cards.iter().for_each(|c| c.collect_weather(&mut out)),
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| c.collect_weather(&mut out))
+                }
                 Layout::Sections { sections, .. } => sections
                     .iter()
                     .flat_map(|s| s.cards.iter())

@@ -1,10 +1,10 @@
 import { Theme } from "theme.slint";
 import { Icon } from "widgets/widgets.slint";
-import { CardView, Actions } from "cards/cards.slint";
+import { CardView, Actions, Picker, Viewport } from "cards/cards.slint";
 import { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind } from "types.slint";
 
-export { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind } from "types.slint";
-export { Actions } from "cards/cards.slint";
+export { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind, WallTile } from "types.slint";
+export { Actions, Picker } from "cards/cards.slint";
 
 component Badge {
     in property <RowData> data;
@@ -124,6 +124,105 @@ component SectionView {
     }
 }
 
+// One option in the picker: up to two lines, the current one ticked.
+component OptionRow {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 56px;
+    Rectangle {
+        background: ta.pressed ? Theme.pressed : (root.selected ? Theme.card-raised : transparent);
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 8px;
+            Text {
+                text: root.text;
+                color: root.selected ? Theme.accent : Theme.text;
+                font-size: Theme.font-m;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            Icon { glyph: root.selected ? "\u{F012C}" : ""; size: 22px; color: Theme.accent; }  // check
+        }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The options of a select over the dashboard; a tap outside closes it.
+component SelectPicker {
+    property <length> row-h: 56px;
+    property <length> head-h: 56px;
+    Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { Picker.open = false; } }
+    }
+    panel := Rectangle {
+        width: min(root.width - 32px, 560px);
+        height: min(root.height - 48px, root.head-h + max(1, Picker.options.length) * root.row-h + 8px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.card;
+        border-radius: Theme.radius;
+        clip: true;
+        // Taps on the panel itself do not close it.
+        TouchArea { }
+        VerticalLayout {
+            HorizontalLayout {
+                height: root.head-h;
+                padding-left: 16px;
+                padding-right: 4px;
+                spacing: 8px;
+                Text {
+                    text: Picker.title;
+                    color: Theme.text;
+                    font-size: Theme.font-l;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Rectangle {
+                    width: 52px;
+                    Icon { glyph: "\u{F0156}"; color: Theme.text-dim; }  // close
+                    TouchArea { clicked => { Picker.open = false; } }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.divider; }
+            list := Flickable {
+                content-height: max(self.height, Picker.options.length * root.row-h + 8px);
+                // Open with the current option in view.
+                init => {
+                    self.content-y = -clamp(Picker.current * root.row-h - (self.height - root.row-h) / 2,
+                        0px, max(0px, self.content-height - self.height));
+                }
+                VerticalLayout {
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    alignment: start;
+                    for o[i] in Picker.options: OptionRow {
+                        text: o;
+                        selected: i == Picker.current;
+                        clicked => {
+                            Picker.open = false;
+                            Actions.select-option(Picker.entity-id, o);
+                        }
+                    }
+                    if Picker.options.length == 0: Text {
+                        height: root.row-h;
+                        text: "No options";
+                        color: Theme.text-dim;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
 component Content inherits Flickable {
     in property <ViewData> view;
     in property <length> avail-width;
@@ -159,6 +258,8 @@ export component AppWindow inherits Window {
     in property <string> status-text: "Connecting…";
     in property <bool> connected: false;
     in property <bool> show-status: true;
+    // Scroll position of the view (negative downwards); set by the screenshot mode.
+    in-out property <length> scroll-y: 0;
     // Entity actions arrive through the `Actions` global (see cards.slint).
     // Fired whenever the content width changes so Rust can re-balance masonry
     // columns and regroup sections.
@@ -180,6 +281,8 @@ export component AppWindow inherits Window {
     // Later size changes (desktop windows). The initial size is read from Rust
     // after the callback is connected: `init` runs before that, inside new().
     changed avail => { root.relayout(root.avail); }
+    init => { Viewport.height = root.height; }
+    changed height => { Viewport.height = root.height; }
 
     if !root.portrait: HorizontalLayout {
         padding-right: root.inset-right;
@@ -203,6 +306,7 @@ export component AppWindow inherits Window {
         Content {
             view: root.view;
             avail-width: root.avail;
+            content-y <=> root.scroll-y;
         }
     }
     if root.portrait: VerticalLayout {
@@ -228,6 +332,14 @@ export component AppWindow inherits Window {
         Content {
             view: root.view;
             avail-width: root.avail;
+            content-y <=> root.scroll-y;
         }
+    }
+    // Over everything else, so it is drawn last.
+    if Picker.open: SelectPicker {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
     }
 }

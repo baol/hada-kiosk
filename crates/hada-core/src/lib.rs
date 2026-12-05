@@ -17,6 +17,7 @@ pub mod normalise;
 pub mod state;
 pub mod timefmt;
 pub mod translations;
+pub mod wall;
 pub mod weather;
 
 pub use actions::{Action, EntityAction, ServiceCall};

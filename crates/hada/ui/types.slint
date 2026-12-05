@@ -2,7 +2,7 @@
 // (Slint structs cannot contain themselves), so a grid card holds `LeafCard`
 // children and nested grids are not representable (they become placeholders).
 
-export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install }
+export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select }
 
 // Slider semantics (what the float means) – mirrors hada_core::domain::SliderKind.
 export enum SliderKind { brightness-pct, fan-percentage, cover-position, cover-tilt, number, temperature, volume }
@@ -69,8 +69,21 @@ export struct MapMarker {
     radius: float,          // zone: radius as a fraction of the map's width; 0 otherwise
 }
 
+// One cover of a cover wall. `live` is decided in the card (tiles far off screen
+// draw nothing), the rest comes from Rust.
+export struct WallTile {
+    name: string,
+    artist: string,
+    initial: string,        // shown when there is no cover (yet)
+    cover: image,
+    has-cover: bool,
+    current: bool,          // playing now
+}
+
 // kind: 0 tile, 1 entities, 2 glance, 3 sensor, 4 gauge, 6 markdown, 7 button, 8 placeholder,
-// 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map)
+// 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map),
+// 13 cover wall (tiles; subtitle = count; detail = empty-state text; min = minimum tile width)
+// 14 picture (artwork = the image, aspect = its height / width; rows[0].active = has a tap action)
 export struct LeafCard {
     kind: int,
     raw-type: string,
@@ -98,6 +111,7 @@ export struct LeafCard {
     header-toggle: int,     // -1 none, 0 off, 1 on
     tap-toggles: bool,
     markers: [MapMarker],   // map
+    tiles: [WallTile],      // cover wall
     aspect: float,          // map: height / width
     hide-state: bool,
     vertical: bool,         // tile: icon, name and state stacked and centred

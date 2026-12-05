@@ -45,6 +45,8 @@ const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const AUTH_FAIL_BACKOFF: Duration = Duration::from_secs(60);
 const CALENDAR_REFRESH: Duration = Duration::from_secs(15 * 60);
+/// Cover-wall thumbnails downloading at the same time.
+const COVER_DOWNLOADS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct HaConfig {
@@ -113,6 +115,11 @@ pub enum HaEvent {
         url: String,
         image: Option<Artwork>,
     },
+    /// A cover-wall thumbnail asked for with [`HaCommand::FetchCover`]; `None` if it failed.
+    Cover {
+        url: String,
+        image: Option<Artwork>,
+    },
     /// A map image asked for with [`HaCommand::FetchMap`]; `None` if it failed.
     Map {
         key: String,
@@ -144,9 +151,16 @@ pub struct CalendarEvent {
 #[derive(Debug, Clone)]
 pub enum HaCommand {
     CallService(ServiceCall),
-    /// Download and decode a media player's artwork (answered with `HaEvent::Artwork`).
+    /// Download and decode a media player's artwork or a picture card's image,
+    /// shrunk to fit `max_side` (answered with `HaEvent::Artwork`).
     FetchArtwork {
         entity_id: String,
+        url: String,
+        max_side: u32,
+    },
+    /// Download a cover of a cover wall as a small thumbnail (answered with
+    /// `HaEvent::Cover`). At most a few download at once.
+    FetchCover {
         url: String,
     },
     /// Download the tiles of a map card's view and stitch them (answered with
@@ -371,6 +385,7 @@ where
                         error: "not connected".into(),
                     }),
                     // The UI asks again when the dashboard is rebuilt on reconnecting.
+                    Some(HaCommand::FetchCover { url }) => emit(HaEvent::Cover { url, image: None }),
                     Some(HaCommand::FetchArtwork { .. } | HaCommand::FetchMap { .. }) => {}
                 },
             }
@@ -547,6 +562,8 @@ where
     calendar_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Artwork downloads run beside the websocket and report back here.
     let (art_tx, mut art_rx) = mpsc::unbounded_channel::<HaEvent>();
+    // Cover walls ask for many covers while scrolling: a few downloads at a time.
+    let cover_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS));
     // Forecast subscriptions: awaiting their result (with the types left to try), and active.
     let mut forecast_pending: HashMap<u64, (String, ForecastType, Vec<ForecastType>)> =
         HashMap::new();
@@ -636,10 +653,14 @@ where
                     let id = conn.send("call_service", fields).await?;
                     pending_calls.insert(id, call);
                 }
-                Some(HaCommand::FetchArtwork { entity_id, url }) => {
+                Some(HaCommand::FetchArtwork {
+                    entity_id,
+                    url,
+                    max_side,
+                }) => {
                     let tx = art_tx.clone();
                     tokio::spawn(async move {
-                        let image = match artwork::fetch(&url).await {
+                        let image = match artwork::fetch_sized(&url, max_side).await {
                             Ok(a) => Some(a),
                             Err(e) => {
                                 tracing::warn!("artwork for {entity_id}: {e}");
@@ -647,6 +668,21 @@ where
                             }
                         };
                         let _ = tx.send(HaEvent::Artwork { entity_id, url, image });
+                    });
+                }
+                Some(HaCommand::FetchCover { url }) => {
+                    let tx = art_tx.clone();
+                    let slots = cover_slots.clone();
+                    tokio::spawn(async move {
+                        let _slot = slots.acquire().await;
+                        let image = match artwork::fetch_sized(&url, crate::wall::THUMB_SIDE).await {
+                            Ok(a) => Some(a),
+                            Err(e) => {
+                                tracing::warn!("cover {url}: {e}");
+                                None
+                            }
+                        };
+                        let _ = tx.send(HaEvent::Cover { url, image });
                     });
                 }
                 Some(HaCommand::FetchMap { key, view, style, cache }) => {
@@ -756,6 +792,8 @@ fn update_dashboard<F: Fn(HaEvent)>(
     text: &str,
     emit: &F,
 ) -> Result<bool, SessionError> {
+    // RUST_LOG=trace shows the config as Home Assistant sent it.
+    tracing::trace!("dashboard config: {text}");
     let hash = source_hash(text);
     if dash.current.is_some() && dash.hash == Some(hash) {
         tracing::info!("dashboard unchanged");

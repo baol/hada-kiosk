@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [[bin]]
-name = "hada"
+name = "hada-ios"
 path = "src/main.rs"
 
 # Built for iOS this is the app. Built for the Mac it is the cargo runner (see
