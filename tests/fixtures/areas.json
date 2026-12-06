@@ -1,0 +1,21 @@
+{
+ "areas": [
+  {"area_id": "living_room", "name": "Living room", "picture": null, "icon": "mdi:sofa"},
+  {"area_id": "kitchen", "name": "Kitchen", "picture": null, "icon": "mdi:stove"}
+ ],
+ "devices": [
+  {"id": "dev_purifier", "area_id": "living_room"},
+  {"id": "dev_coffee", "area_id": "kitchen"}
+ ],
+ "entities": {
+  "entities": [
+   {"ei": "light.living_room", "ai": "living_room"},
+   {"ei": "switch.floor_lamp", "ai": "living_room"},
+   {"ei": "sensor.living_room_temperature", "ai": "living_room"},
+   {"ei": "fan.air_purifier", "di": "dev_purifier"},
+   {"ei": "sensor.air_purifier_filter_life", "di": "dev_purifier", "ec": 1},
+   {"ei": "light.kitchen", "ai": "kitchen"},
+   {"ei": "switch.coffee_machine", "di": "dev_coffee"}
+  ]
+ }
+}

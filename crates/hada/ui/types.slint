@@ -80,11 +80,48 @@ export struct WallTile {
     current: bool,          // playing now
 }
 
+// Graph cards: a tick on an axis (pos 0..1 from the left / bottom) with its label.
+export struct GraphTick {
+    pos: float,
+    label: string,
+}
+
+// A line of a graph: SVG path commands in a 1000 × 1000 box stretched over the plot.
+export struct GraphLine {
+    commands: string,
+    color: color,
+    name: string,
+    value: string,          // current / last value, for the legend
+}
+
+// One plot of a graph card: the lines sharing a unit, with their y axis.
+export struct GraphPlot {
+    y-title: string,        // the unit (or what is measured)
+    y-ticks: [GraphTick],
+    lines: [GraphLine],
+}
+
+export struct GraphSegment {
+    x0: float,              // fractions of the plot width
+    x1: float,
+    color: color,
+    label: string,
+}
+
+// A state timeline (history of a non-numeric entity).
+export struct GraphTimeline {
+    name: string,
+    segments: [GraphSegment],
+}
+
 // kind: 0 tile, 1 entities, 2 glance, 3 sensor, 4 gauge, 6 markdown, 7 button, 8 placeholder,
 // 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map),
 // 13 cover wall (tiles; subtitle = count; detail = empty-state text; min = minimum tile width)
-// 14 picture (artwork = the image, aspect = its height / width; rows[0].active = has a tap action)
+// 14 picture (artwork = the image, aspect = its height / width; rows[0].active = has a tap action;
+//    min = 1: rows[1] is an entity whose name / state (show-name, show-state) are drawn over the
+//    image (picture-entity); min = 2: title and the icons of rows[1..] over it (picture-glance))
 // 15 heading (rows[0] = text and icon, tappable = has a tap action; rows[1..] = entity badges)
+// 16 graph (plots, timelines, x-ticks, x-title; min = width of the y labels; detail = empty-state text)
 export struct LeafCard {
     kind: int,
     raw-type: string,
@@ -136,6 +173,11 @@ export struct LeafCard {
     heading-subtitle: bool, // heading: the smaller subtitle style
     grid-colspan: int,      // cells of a flattened grid (nested grids and stacks)
     grid-rowspan: int,
+    // graph
+    plots: [GraphPlot],
+    timelines: [GraphTimeline],
+    x-ticks: [GraphTick],
+    x-title: string,
 }
 
 export struct CardData {

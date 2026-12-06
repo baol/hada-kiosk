@@ -108,6 +108,14 @@ pub fn picture_url(base: &str, st: &EntityState) -> Option<String> {
     Some(format!("{url}{sep}_={state}"))
 }
 
+/// A camera's still image: its picture URL, changed every `every` seconds so
+/// a fresh frame is fetched (the camera's state rarely changes).
+pub fn camera_url(base: &str, st: &EntityState, now: f64, every: f64) -> Option<String> {
+    let url = artwork_url(base, st)?;
+    let sep = if url.contains('?') { '&' } else { '?' };
+    Some(format!("{url}{sep}_={}", (now / every).floor() as i64))
+}
+
 /// An image address as Home Assistant configs give it: absolute, or a path on
 /// Home Assistant (`/local/…`, `/api/image_proxy/…`) joined to `base`.
 pub fn absolute_url(base: &str, pic: &str) -> Option<String> {

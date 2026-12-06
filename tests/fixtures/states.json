@@ -85,6 +85,35 @@
    "lc": 1794207600.0,
    "s": "off"
   },
+  "camera.front_door": {
+   "a": {
+    "entity_picture": "/api/camera_proxy/camera.front_door?token=demo",
+    "friendly_name": "Front door",
+    "supported_features": 0
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "idle"
+  },
+  "climate.living_room": {
+   "a": {
+    "current_temperature": 21.4,
+    "friendly_name": "Living room",
+    "hvac_action": "heating",
+    "hvac_modes": [
+     "off",
+     "heat"
+    ],
+    "max_temp": 30,
+    "min_temp": 7,
+    "supported_features": 1,
+    "target_temp_step": 0.5,
+    "temperature": 21.5
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "heat"
+  },
   "cover.bedroom_blind": {
    "a": {
     "current_position": 40,
@@ -127,6 +156,32 @@
    "c": "01DEMO",
    "lc": 1794207600.0,
    "s": "2026-11-09T07:58:00+00:00"
+  },
+  "light.kitchen": {
+   "a": {
+    "friendly_name": "Kitchen light",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 0
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "off"
+  },
+  "light.living_room": {
+   "a": {
+    "brightness": 178,
+    "color_mode": "brightness",
+    "friendly_name": "Living room light",
+    "supported_color_modes": [
+     "brightness"
+    ],
+    "supported_features": 0
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "on"
   },
   "media_player.av_receiver": {
    "a": {
@@ -227,6 +282,17 @@
    "c": "01DEMO",
    "lc": 1794207600.0,
    "s": "8"
+  },
+  "sensor.house_energy": {
+   "a": {
+    "device_class": "energy",
+    "friendly_name": "House energy",
+    "state_class": "total_increasing",
+    "unit_of_measurement": "kWh"
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "4321.8"
   },
   "sensor.living_room_temperature": {
    "a": {

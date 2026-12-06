@@ -72,6 +72,14 @@ struct Cli {
     /// Weather forecasts for --screenshot: JSON `{ "weather.x": {"type": "daily", "forecast": [...]} }`
     #[arg(long)]
     forecast: Option<PathBuf>,
+    /// History and statistics for --screenshot: JSON `{"history": <history/history_during_period
+    /// result>, "statistics": [{"days": 7, "period": "hour", "result": <recorder/statistics_during_period result>}]}`
+    #[arg(long)]
+    history: Option<PathBuf>,
+    /// Areas for --screenshot: JSON `{"areas": [...], "devices": [...], "entities": {...}}`
+    /// (results of the area, device and entity registry list commands)
+    #[arg(long)]
+    areas: Option<PathBuf>,
     /// Screenshot size, e.g. 1024x600
     #[arg(long, default_value = "1024x600")]
     size: String,
@@ -208,6 +216,8 @@ fn main() -> anyhow::Result<()> {
             events: cli.events.as_deref(),
             translations: cli.translations.as_deref(),
             forecast: cli.forecast.as_deref(),
+            history: cli.history.as_deref(),
+            areas: cli.areas.as_deref(),
             artwork: &cli.artwork,
             open_select: cli.open_select.as_deref(),
             covers: cli.covers.as_deref(),
@@ -249,6 +259,8 @@ struct Fixtures<'a> {
     events: Option<&'a Path>,
     translations: Option<&'a Path>,
     forecast: Option<&'a Path>,
+    history: Option<&'a Path>,
+    areas: Option<&'a Path>,
     artwork: &'a [String],
     open_select: Option<&'a str>,
     covers: Option<&'a Path>,
@@ -270,6 +282,8 @@ fn screenshot(
         events,
         translations,
         forecast,
+        history,
+        areas,
         artwork,
         open_select,
         covers,
@@ -296,12 +310,21 @@ fn screenshot(
             a.icons
                 .set_resources(hada_core::icons::IconResources::from_json_str(&text)?);
         }
-        // Same order as a live session: dashboard first, then the state snapshot
+        // Same order as a live session: dashboard, areas, then the state snapshot
         // arrives as an event and must reach every row through the update path.
         a.set_dashboard(dashboard);
         a.handle(HaEvent::Connected {
             ha_version: "fixture".into(),
         });
+        if let Some(p) = areas {
+            let text = std::fs::read_to_string(p)?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            a.handle(HaEvent::Areas(hada_core::area::resolve(
+                &v["areas"],
+                &v["devices"],
+                &v["entities"],
+            )));
+        }
         if let Some(p) = states {
             let text = std::fs::read_to_string(p)?;
             let ev: hada_core::state::EntitiesEvent = serde_json::from_str(&text)?;
@@ -337,6 +360,20 @@ fn screenshot(
                     entity_id,
                     forecast_type,
                     items,
+                });
+            }
+        }
+        if let Some(p) = history {
+            let text = std::fs::read_to_string(p)?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            a.handle(HaEvent::History {
+                series: hada_core::history::parse_history(&v["history"]),
+            });
+            for s in v["statistics"].as_array().into_iter().flatten() {
+                a.handle(HaEvent::Statistics {
+                    days: s["days"].as_u64().unwrap_or(30) as u32,
+                    period: s["period"].as_str().unwrap_or("day").to_string(),
+                    series: hada_core::history::parse_statistics(&s["result"]),
                 });
             }
         }

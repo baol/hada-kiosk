@@ -28,6 +28,8 @@ export global Actions {
     callback wall-play(card-id: int, index: int);
     // Cover wall: tiles `first`..=`last` are on screen (Rust fetches their covers).
     callback wall-visible(card-id: int, first: int, last: int);
+    // Graph card: its plots are `width` px wide (Rust draws the lines for that width).
+    callback graph-width(card-id: int, width: float);
     // Sliders report their SliderKind; map it to the matching ActionKind.
     public function slider(entity-id: string, kind: SliderKind, value: float, card-id: int) {
         if (kind == SliderKind.brightness-pct) { self.action(entity-id, ActionKind.set-brightness, value, card-id); }
@@ -431,6 +433,181 @@ export component SensorCard inherits Card {
             color: root.main.unavailable ? Theme.text-faint : Theme.text;
             font-size: Theme.font-xl;
             font-weight: 300;
+        }
+    }
+}
+
+// history-graph / statistics-graph. Ticks and labels come from Rust, sized for
+// the width the card was built for; here x labels are thinned out further if
+// the card ends up narrower, so they never overlap.
+export component GraphCard inherits Card {
+    in property <LeafCard> card;
+    property <length> gutter: root.card.min * 1px;
+    property <length> plot-h: 120px;
+    property <length> label-w: 60px;
+    // Lines are drawn in a box of the plot's size in px (`max` × 120), as a
+    // path keeps its aspect ratio: report the real width when it differs.
+    property <length> plot-w: root.width - 2 * Theme.pad - root.gutter;
+    function report() {
+        if root.plot-w > 0 && abs(root.plot-w / 1px - root.card.max) >= 1 {
+            Actions.graph-width(root.card.card-id, root.plot-w / 1px);
+        }
+    }
+    changed plot-w => { root.report(); }
+    init => { root.report(); }
+    VerticalLayout {
+        padding: Theme.pad;
+        spacing: 6px;
+        if root.card.title != "": Text {
+            text: root.card.title;
+            color: Theme.text;
+            font-size: Theme.font-m;
+            font-weight: 500;
+            overflow: elide;
+        }
+        if root.card.plots.length == 0 && root.card.timelines.length == 0: Text {
+            text: root.card.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-s;
+        }
+        for plot in root.card.plots: VerticalLayout {
+            spacing: 4px;
+            // Legend: one line per series, its colour, name and value.
+            for line in plot.lines: HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 6px;
+                    background: line.color;
+                }
+                Text {
+                    text: line.name;
+                    color: Theme.text-dim;
+                    font-size: Theme.font-s;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: line.value;
+                    color: Theme.text;
+                    font-size: Theme.font-s;
+                }
+            }
+            // y axis title (the unit), above the y labels.
+            Text {
+                text: plot.y-title;
+                color: Theme.text-dim;
+                font-size: 12px;
+                overflow: elide;
+            }
+            Rectangle {
+                height: root.plot-h + 8px;
+                property <length> w: self.width - root.gutter;
+                // Gridlines and y labels at the ticks.
+                for t in plot.y-ticks: Rectangle {
+                    x: root.gutter;
+                    y: 4px + (1 - t.pos) * root.plot-h;
+                    width: parent.w;
+                    height: 1px;
+                    background: t.pos == 0 ? Theme.text-faint : Theme.divider;
+                }
+                for t in plot.y-ticks: Text {
+                    x: 0;
+                    y: 4px + (1 - t.pos) * root.plot-h - 8px;
+                    width: root.gutter - 6px;
+                    height: 16px;
+                    text: t.label;
+                    color: Theme.text-dim;
+                    font-size: 12px;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                // y axis line.
+                Rectangle {
+                    x: root.gutter;
+                    y: 4px;
+                    width: 1px;
+                    height: root.plot-h;
+                    background: Theme.text-faint;
+                }
+                for line in plot.lines: Path {
+                    x: root.gutter;
+                    y: 4px;
+                    width: parent.w;
+                    height: root.plot-h;
+                    viewbox-x: 0; viewbox-y: 0; viewbox-width: max(1, root.card.max); viewbox-height: root.plot-h / 1px;
+                    stroke: line.color;
+                    stroke-width: 2px;
+                    commands: line.commands != "" ? line.commands : "M 0 0";
+                    visible: line.commands != "";
+                }
+            }
+        }
+        // Timelines of non-numeric entities.
+        for tl in root.card.timelines: VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: tl.name;
+                color: Theme.text-dim;
+                font-size: Theme.font-s;
+                overflow: elide;
+            }
+            Rectangle {
+                height: 22px;
+                property <length> w: self.width - root.gutter;
+                Rectangle {
+                    x: root.gutter;
+                    width: parent.w;
+                    border-radius: 4px;
+                    background: Theme.card-raised;
+                }
+                for seg in tl.segments: Rectangle {
+                    x: root.gutter + seg.x0 * parent.w;
+                    width: max(1px, (seg.x1 - seg.x0) * parent.w);
+                    background: seg.color;
+                    // The state, when there is room for it.
+                    if self.width > 44px: Text {
+                        x: 4px;
+                        width: parent.width - 8px;
+                        text: seg.label;
+                        color: #ffffff;
+                        font-size: 12px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        // x axis: tick marks, labels (thinned out to fit), then the title (the dates).
+        if root.card.x-ticks.length > 0: Rectangle {
+            height: 22px;
+            property <length> w: self.width - root.gutter;
+            property <int> every: max(1, ceil(root.card.x-ticks.length * (root.label-w - 2px) / max(1px, self.w)));
+            for t[i] in root.card.x-ticks: Rectangle {
+                x: root.gutter + t.pos * parent.w;
+                y: 0;
+                width: 1px;
+                height: 4px;
+                background: Theme.text-faint;
+            }
+            for t[i] in root.card.x-ticks: Text {
+                x: max(root.gutter - root.label-w / 2, min(parent.width - root.label-w + Theme.pad, root.gutter + t.pos * parent.w - root.label-w / 2));
+                y: 6px;
+                width: root.label-w;
+                text: t.label;
+                visible: mod(i, parent.every) == 0;
+                color: Theme.text-dim;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+        if root.card.x-title != "": Text {
+            text: root.card.x-title;
+            color: Theme.text-dim;
+            font-size: 12px;
+            horizontal-alignment: center;
         }
     }
 }
@@ -1128,6 +1305,7 @@ export component HeadingCard {
 export component PictureCard inherits Card {
     in property <LeafCard> card;
     property <RowData> main: root.card.rows[0];
+    property <RowData> info: root.card.rows.length > 1 ? root.card.rows[1] : root.main;
     clip: true;
     height: self.width * (root.card.aspect > 0 ? root.card.aspect : 0.5625);
     if root.card.has-artwork: Image {
@@ -1140,6 +1318,125 @@ export component PictureCard inherits Card {
     ta := TouchArea {
         enabled: root.main.active;
         clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+    }
+    // picture-entity: the entity's name and state along the bottom.
+    if root.card.min == 1 && root.card.rows.length > 1 && (root.card.show-name || root.card.show-state)
+        : Rectangle {
+        y: parent.height - self.height;
+        height: 40px;
+        background: #000000a0;
+        HorizontalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            spacing: 8px;
+            if root.card.show-name: Text {
+                text: root.card.title != "" ? root.card.title : root.info.name;
+                color: #ffffff;
+                font-size: Theme.font-m;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.card.show-state: Text {
+                text: root.info.state-text;
+                color: #ffffff;
+                font-size: Theme.font-m;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                horizontal-stretch: root.card.show-name ? 0 : 1;
+            }
+        }
+    }
+    // area: the area's icon while there is no picture; its name, temperature and
+    // humidity, alerts and toggles along the bottom.
+    if root.card.min == 3 && !root.card.has-artwork: Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - 56px - self.height) / 2;
+        height: self.size + 4px;
+        size: 64px;
+        glyph: root.card.glyph;
+        color: Theme.text-faint;
+    }
+    if root.card.min == 3: Rectangle {
+        y: parent.height - self.height;
+        height: 56px;
+        background: root.card.has-artwork ? #000000a0 : transparent;
+        HorizontalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad / 2;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.card.title;
+                    color: root.card.has-artwork ? #ffffff : Theme.text;
+                    font-size: Theme.font-l;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    for r[i] in root.card.rows: HorizontalLayout {
+                        if r.kind == 11: Text {
+                            text: r.state-text + "   ";
+                            color: root.card.has-artwork ? #ffffffd0 : Theme.text-dim;
+                            font-size: Theme.font-s;
+                        }
+                    }
+                }
+            }
+            for r[i] in root.card.rows: Rectangle {
+                width: ((r.kind == 0 && i > 0) || (r.kind == 12 && r.active)) ? 40px : 0px;
+                if (r.kind == 0 && i > 0) || (r.kind == 12 && r.active): Icon {
+                    x: (parent.width - self.width) / 2;
+                    height: parent.height;
+                    glyph: r.glyph;
+                    color: r.unavailable ? Theme.text-faint
+                        : r.kind == 12 ? Theme.danger
+                        : r.active ? Theme.accent
+                        : root.card.has-artwork ? #ffffff : Theme.text-dim;
+                    opacity: ata.pressed ? 0.6 : 1;
+                }
+                ata := TouchArea {
+                    enabled: r.kind == 0 && i > 0 && r.control == ControlKind.toggle && !r.unavailable;
+                    clicked => { Actions.action(r.entity-id, ActionKind.toggle, 0, root.card.card-id); }
+                }
+            }
+        }
+    }
+    // picture-glance: the title and the entities' icons; a tap toggles.
+    if root.card.min == 2: Rectangle {
+        y: parent.height - self.height;
+        height: 48px;
+        background: #000000a0;
+        HorizontalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad / 2;
+            spacing: 2px;
+            Text {
+                text: root.card.title;
+                color: #ffffff;
+                font-size: Theme.font-m;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            for r[i] in root.card.rows: Rectangle {
+                visible: i > 0;
+                width: i > 0 ? 40px : 0px;
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    height: parent.height;
+                    glyph: r.glyph;
+                    color: r.unavailable ? Theme.text-faint : r.active ? Theme.accent : #ffffff;
+                    opacity: gta.pressed ? 0.6 : 1;
+                }
+                gta := TouchArea {
+                    enabled: i > 0 && r.control == ControlKind.toggle && !r.unavailable;
+                    clicked => { Actions.action(r.entity-id, ActionKind.toggle, 0, root.card.card-id); }
+                }
+            }
+        }
     }
 }
 
@@ -1188,6 +1485,7 @@ export component LeafCardView inherits VerticalLayout {
     if root.card.kind == 13: WallCard { card: root.card; }
     if root.card.kind == 14: PictureCard { card: root.card; }
     if root.card.kind == 15: HeadingCard { card: root.card; }
+    if root.card.kind == 16: GraphCard { card: root.card; }
 }
 
 // A `grid` card: children in rows of `grid-columns` (positions from Rust).

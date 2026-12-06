@@ -129,9 +129,11 @@ pub enum CardKind {
         show_state: bool,
         columns: Option<u32>,
     },
+    /// `sensor` card, and the `entity` card (which may show an attribute).
     Sensor {
         entity: EntityRef,
         unit: Option<String>,
+        attribute: Option<String>,
     },
     Gauge {
         entity: EntityRef,
@@ -197,6 +199,27 @@ pub enum CardKind {
         /// Name and artist under the covers.
         names: bool,
     },
+    /// `area` card: an area's picture (or icon), name, temperature and
+    /// humidity, and toggles for its lights, switches and fans. The entities
+    /// come from the registries once connected.
+    Area {
+        area: String,
+    },
+    /// `history-graph`: the last `hours` of each entity, as lines (numbers) or
+    /// timelines (other states).
+    History {
+        entities: Vec<EntityRef>,
+        hours: u32,
+    },
+    /// `statistics-graph`: long-term statistics over `days`, one value per `period`.
+    Statistics {
+        entities: Vec<EntityRef>,
+        days: u32,
+        /// `5minute`, `hour`, `day`, `week` or `month`.
+        period: String,
+        /// Which statistic is drawn: `mean`, `min`, `max`, `state`, `sum` or `change`.
+        stat: String,
+    },
     /// `picture` card: an image from a URL or an `image_entity`'s picture.
     Picture {
         /// `image`: an absolute URL or a path on Home Assistant (`/local/…`).
@@ -206,6 +229,8 @@ pub enum CardKind {
         /// `entity`: what a `toggle` tap acts on (else the image entity).
         target: Option<EntityRef>,
         action: Option<ActionSpec>,
+        /// What is drawn over the image (`picture-entity`, `picture-glance`).
+        overlay: PictureOverlay,
     },
     Map {
         /// People, device trackers and zones with `latitude`/`longitude`.
@@ -219,6 +244,29 @@ pub enum CardKind {
     Unsupported {
         entities: Vec<EntityRef>,
     },
+}
+
+/// The bar along the bottom of a picture card.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub enum PictureOverlay {
+    #[default]
+    None,
+    /// `picture-entity`: the entity's name and/or state.
+    Entity {
+        entity: EntityRef,
+        name: bool,
+        state: bool,
+    },
+    /// `picture-glance`: the card title and the entities' icons (a tap toggles).
+    Glance { entities: Vec<EntityRef> },
+}
+
+/// Long-term statistics asked for together (`recorder/statistics_during_period`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatisticsRequest {
+    pub days: u32,
+    pub period: String,
+    pub ids: Vec<Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -412,6 +460,12 @@ impl CardNode {
                 }
             }
             CardKind::Glance { items, .. }
+            | CardKind::History {
+                entities: items, ..
+            }
+            | CardKind::Statistics {
+                entities: items, ..
+            }
             | CardKind::Map {
                 entities: items, ..
             }
@@ -435,15 +489,31 @@ impl CardNode {
             } => {
                 out.insert(e.entity_id.clone());
             }
-            CardKind::Picture { entity, target, .. } => {
+            CardKind::Picture {
+                entity,
+                target,
+                overlay,
+                ..
+            } => {
                 for e in [entity, target].into_iter().flatten() {
                     out.insert(e.entity_id.clone());
+                }
+                match overlay {
+                    PictureOverlay::None => {}
+                    PictureOverlay::Entity { entity, .. } => {
+                        out.insert(entity.entity_id.clone());
+                    }
+                    PictureOverlay::Glance { entities } => entities.iter().for_each(|e| {
+                        out.insert(e.entity_id.clone());
+                    }),
                 }
             }
             CardKind::Heading { badges, .. } => badges.iter().for_each(|e| {
                 out.insert(e.entity_id.clone());
             }),
-            CardKind::Button { entity: None, .. } | CardKind::Markdown { .. } => {}
+            CardKind::Button { entity: None, .. }
+            | CardKind::Markdown { .. }
+            | CardKind::Area { .. } => {}
         }
     }
 
@@ -477,8 +547,10 @@ impl CardNode {
             } => 2 * u32::from(*show_current) + 2 * u32::from(*show_forecast),
             CardKind::Media { .. } => 4,
             CardKind::CoverWall { .. } => 8,
-            CardKind::Picture { .. } => 5,
+            CardKind::Picture { .. } | CardKind::Area { .. } => 5,
             CardKind::Heading { .. } => 1,
+            CardKind::History { entities, .. } => 4 + entities.len() as u32,
+            CardKind::Statistics { .. } => 5,
             CardKind::Map { aspect, .. } => (6.0 * aspect).round().max(2.0) as u32,
             CardKind::Unsupported { .. } => 2,
         }
@@ -521,6 +593,89 @@ impl CardNode {
 }
 
 impl Dashboard {
+    /// Areas shown by area cards.
+    pub fn area_ids(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.for_each_card(&mut |c| {
+            if let CardKind::Area { area } = &c.kind {
+                if !out.contains(area) {
+                    out.push(area.clone());
+                }
+            }
+        });
+        out
+    }
+
+    /// Entities of history graphs, with the most hours any graph shows.
+    pub fn history_entities(&self) -> std::collections::BTreeMap<Arc<str>, u32> {
+        let mut out = std::collections::BTreeMap::new();
+        self.for_each_card(&mut |c| {
+            if let CardKind::History { entities, hours } = &c.kind {
+                for e in entities {
+                    let h = out.entry(e.entity_id.clone()).or_insert(0);
+                    *h = (*h).max(*hours);
+                }
+            }
+        });
+        out
+    }
+
+    /// Statistics to fetch: one request per (days, period), with its statistic ids.
+    pub fn statistics_requests(&self) -> Vec<StatisticsRequest> {
+        let mut out: Vec<StatisticsRequest> = Vec::new();
+        self.for_each_card(&mut |c| {
+            if let CardKind::Statistics {
+                entities,
+                days,
+                period,
+                ..
+            } = &c.kind
+            {
+                let i = match out
+                    .iter()
+                    .position(|r| r.days == *days && r.period == *period)
+                {
+                    Some(i) => i,
+                    None => {
+                        out.push(StatisticsRequest {
+                            days: *days,
+                            period: period.clone(),
+                            ids: Vec::new(),
+                        });
+                        out.len() - 1
+                    }
+                };
+                for e in entities {
+                    if !out[i].ids.contains(&e.entity_id) {
+                        out[i].ids.push(e.entity_id.clone());
+                    }
+                }
+            }
+        });
+        out
+    }
+
+    /// Every card, grids' children included.
+    fn for_each_card(&self, f: &mut impl FnMut(&CardNode)) {
+        fn card(c: &CardNode, f: &mut impl FnMut(&CardNode)) {
+            f(c);
+            if let CardKind::Grid { cards, .. } = &c.kind {
+                cards.iter().for_each(|c| card(c, f));
+            }
+        }
+        for v in &self.views {
+            match &v.layout {
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| card(c, f))
+                }
+                Layout::Sections { sections, .. } => sections
+                    .iter()
+                    .flat_map(|s| s.cards.iter())
+                    .for_each(|c| card(c, f)),
+            }
+        }
+    }
+
     /// Calendar entities shown by calendar cards, with the number of days to fetch.
     pub fn calendar_entities(&self) -> std::collections::BTreeMap<Arc<str>, u32> {
         let mut out = std::collections::BTreeMap::new();

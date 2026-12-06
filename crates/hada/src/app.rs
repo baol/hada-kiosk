@@ -66,6 +66,15 @@ pub struct App {
     artwork_urls: std::collections::HashMap<Arc<str>, String>,
     /// Moves the media progress bars on while something plays.
     media_timer: slint::Timer,
+    /// History of the history graphs' entities (fetched, then live states).
+    history: std::collections::HashMap<Arc<str>, hada_core::history::StateHistory>,
+    statistics: crate::graph::StatisticsStore,
+    /// Areas of the area cards (from the registries).
+    areas: std::collections::HashMap<String, hada_core::area::Area>,
+    /// Moves the graphs' time axes on.
+    graph_timer: slint::Timer,
+    /// Fetches new frames for cameras in picture cards.
+    camera_timer: slint::Timer,
     /// Map cards by key: the view last asked for, and the image last received.
     map_requested: std::collections::HashMap<String, hada_core::map::MapView>,
     map_images: std::collections::HashMap<String, (hada_core::map::MapView, slint::Image)>,
@@ -81,6 +90,10 @@ pub struct App {
     pub cover_queue: Vec<String>,
 }
 
+/// How often a picture card showing a camera fetches a new frame.
+const CAMERA_REFRESH: Duration = Duration::from_secs(10);
+/// How often graphs are redrawn so their time axis follows the clock.
+const GRAPH_TICK: Duration = Duration::from_secs(60);
 /// Covers kept decoded: 240 × 160² × 4 bytes ≈ 25 MB at most, several screens' worth.
 const COVER_CACHE: usize = 240;
 /// Tiles before and after the visible ones whose covers are fetched too.
@@ -141,6 +154,11 @@ impl App {
             artworks: std::collections::HashMap::new(),
             artwork_urls: std::collections::HashMap::new(),
             media_timer: slint::Timer::default(),
+            history: std::collections::HashMap::new(),
+            statistics: std::collections::HashMap::new(),
+            areas: std::collections::HashMap::new(),
+            graph_timer: slint::Timer::default(),
+            camera_timer: slint::Timer::default(),
             map_requested: std::collections::HashMap::new(),
             map_images: std::collections::HashMap::new(),
             tile_cache,
@@ -169,6 +187,9 @@ impl App {
             .on_wall_visible(|card_id, first, last| {
                 with_app(|app| app.wall_visible(card_id, first, last));
             });
+        ui.global::<Actions>().on_graph_width(|card_id, width| {
+            with_app(|app| app.graph_width(card_id, width));
+        });
         ui.on_relayout(|width| {
             with_app(|app| app.on_relayout(width));
         });
@@ -261,6 +282,29 @@ impl App {
                     }
                 }
             }
+            HaEvent::Areas(list) => {
+                let areas: std::collections::HashMap<String, hada_core::area::Area> =
+                    list.into_iter().map(|a| (a.id.clone(), a)).collect();
+                if areas != self.areas {
+                    self.areas = areas;
+                    self.rebuild();
+                }
+            }
+            HaEvent::History { series } => {
+                self.history = series
+                    .into_iter()
+                    .map(|(k, v)| (Arc::<str>::from(k), v))
+                    .collect();
+                self.refresh_graphs(None);
+            }
+            HaEvent::Statistics {
+                days,
+                period,
+                series,
+            } => {
+                self.statistics.insert((days, period), series);
+                self.refresh_graphs(None);
+            }
             HaEvent::Artwork {
                 entity_id,
                 url,
@@ -318,10 +362,19 @@ impl App {
             }
             HaEvent::Entities(ev) => {
                 let changed = self.store.apply(ev);
+                let area_sensor = self
+                    .built
+                    .as_ref()
+                    .is_some_and(|b| changed.iter().any(|id| b.area_pending.contains(id)));
+                if area_sensor {
+                    // An area card can now tell its temperature sensor from the rest.
+                    self.rebuild();
+                }
                 let mut visibility = false;
                 for id in changed {
                     visibility |= self.visibility_entities.contains(&id);
                     self.refresh_entity(&id);
+                    self.append_history(&id);
                 }
                 if visibility {
                     self.check_visibility();
@@ -413,6 +466,9 @@ impl App {
                 locale: self.locale,
                 artworks: &self.artworks,
                 screen_width: self.screen_width,
+                history: &self.history,
+                statistics: &self.statistics,
+                areas: &self.areas,
             },
             self.content_width,
         );
@@ -457,6 +513,28 @@ impl App {
                 forecast_type,
                 items,
             });
+        }
+        let has_camera = self.built.as_ref().is_some_and(|b| {
+            b.pictures
+                .iter()
+                .any(|(k, u)| u.is_none() && k.starts_with("camera."))
+        });
+        if has_camera && !self.camera_timer.running() {
+            self.camera_timer
+                .start(slint::TimerMode::Repeated, CAMERA_REFRESH, || {
+                    with_app(|app| app.refresh_cameras())
+                });
+        } else if !has_camera {
+            self.camera_timer.stop();
+        }
+        let has_graphs = self.built.as_ref().is_some_and(|b| !b.graphs.is_empty());
+        if has_graphs && !self.graph_timer.running() {
+            self.graph_timer
+                .start(slint::TimerMode::Repeated, GRAPH_TICK, || {
+                    with_app(|app| app.refresh_graphs(None))
+                });
+        } else if !has_graphs {
+            self.graph_timer.stop();
         }
         let has_media = self.built.as_ref().is_some_and(|b| !b.media.is_empty());
         if has_media && !self.media_timer.running() {
@@ -543,8 +621,12 @@ impl App {
     fn update_artwork(&mut self, id: &Arc<str>) {
         let base = self.base_url.clone().unwrap_or_default();
         let picture = self.built.as_ref().is_some_and(|b| b.is_picture_entity(id));
+        let camera = picture && id.starts_with("camera.");
+        let now = hada_core::timefmt::now_unix();
         let url = self.store.get(id).and_then(|st| {
-            if picture {
+            if camera {
+                hada_core::media::camera_url(&base, st, now, CAMERA_REFRESH.as_secs_f64())
+            } else if picture {
                 hada_core::media::picture_url(&base, st)
             } else {
                 hada_core::media::artwork_url(&base, st)
@@ -637,6 +719,103 @@ impl App {
             }
             None => tracing::warn!("{entity_id} is not a select"),
         }
+    }
+
+    /// Ask for a new frame of every camera shown in a picture card.
+    fn refresh_cameras(&mut self) {
+        let cams: Vec<Arc<str>> = self
+            .built
+            .as_ref()
+            .map(|b| {
+                b.pictures
+                    .iter()
+                    .filter(|(k, u)| u.is_none() && k.starts_with("camera."))
+                    .map(|(k, _)| k.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in cams {
+            self.update_artwork(&id);
+        }
+    }
+
+    /// Redraw the graph cards (only those showing `entity`, if given).
+    fn refresh_graphs(&mut self, entity: Option<&str>) {
+        let Some(built) = &self.built else { return };
+        let src = crate::graph::Sources {
+            store: &self.store,
+            history: &self.history,
+            statistics: &self.statistics,
+            translations: self.translations.as_ref(),
+            locale: self.locale,
+            now: hada_core::timefmt::now_unix(),
+        };
+        for g in &built.graphs {
+            if entity.is_some_and(|id| !g.spec.entities().iter().any(|e| &*e.entity_id == id)) {
+                continue;
+            }
+            g.slot.update(|leaf| crate::graph::fill(leaf, g, &src));
+        }
+    }
+
+    /// A graph card's plots turned out `width` px wide: redraw it for that width.
+    fn graph_width(&mut self, card_id: i32, width: f32) {
+        let Some(built) = &mut self.built else { return };
+        let Some(g) = built
+            .graphs
+            .iter_mut()
+            .find(|g| g.card_id as i32 == card_id)
+        else {
+            return;
+        };
+        if g.plot_width.is_some_and(|w| (w - width).abs() < 1.0) {
+            return;
+        }
+        g.plot_width = Some(width);
+        let g = g.clone();
+        let src = crate::graph::Sources {
+            store: &self.store,
+            history: &self.history,
+            statistics: &self.statistics,
+            translations: self.translations.as_ref(),
+            locale: self.locale,
+            now: hada_core::timefmt::now_unix(),
+        };
+        g.slot.update(|leaf| crate::graph::fill(leaf, &g, &src));
+    }
+
+    /// A history graph's entity changed: add the state to its line.
+    fn append_history(&mut self, id: &Arc<str>) {
+        let Some(built) = &self.built else { return };
+        let hours = built
+            .graphs
+            .iter()
+            .filter_map(|g| match &g.spec {
+                crate::graph::GraphSpec::History { entities, hours }
+                    if entities.iter().any(|e| e.entity_id == *id) =>
+                {
+                    Some(*hours)
+                }
+                _ => None,
+            })
+            .max();
+        let (Some(hours), Some(st)) = (hours, self.store.get(id)) else {
+            return;
+        };
+        let now = hada_core::timefmt::now_unix();
+        let t = if st.last_changed > 0.0 {
+            st.last_changed
+        } else {
+            now
+        };
+        let state = st.state.clone();
+        crate::graph::append_state(
+            self.history.entry(id.clone()).or_default(),
+            t,
+            &state,
+            now - f64::from(hours) * 3600.0,
+        );
+        self.refresh_graphs(Some(id));
     }
 
     fn refresh_entity(&mut self, id: &Arc<str>) {

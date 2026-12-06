@@ -1,7 +1,8 @@
 //! Integration test: a mock Home Assistant websocket server speaking the real
 //! protocol (auth handshake, `lovelace/config`, `frontend/get_icons`,
 //! `subscribe_entities` with the compressed state format, `call_service`,
-//! `weather/subscribe_forecast`, `subscribe_events`).
+//! `weather/subscribe_forecast`, `subscribe_events`, the area / device / entity
+//! registries, `history/history_during_period`, `recorder/statistics_during_period`).
 
 use futures_util::{SinkExt, StreamExt};
 use hada_core::actions::{Action, EntityAction};
@@ -15,6 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 const DASHBOARD_YAML: &str = include_str!("../../../tests/fixtures/dashboard.yaml");
 const ICONS_JSON: &str = include_str!("../../../tests/fixtures/icons.json");
+const AREAS_JSON: &str = include_str!("../../../tests/fixtures/areas.json");
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
@@ -50,6 +52,12 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
 
     let dashboard_json: Value = serde_yaml_ng::from_str(DASHBOARD_YAML).unwrap();
     let icons: Value = serde_json::from_str(ICONS_JSON).unwrap();
+    let mut areas: Value = serde_json::from_str(AREAS_JSON).unwrap();
+    // An entity only an area card shows: it joins the subscription.
+    areas["entities"]["entities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"ei": "sensor.kitchen_humidity", "ai": "kitchen"}));
     let mut calls = Vec::new();
     while let Some(Ok(msg)) = ws.next().await {
         let Message::Text(t) = msg else { continue };
@@ -84,9 +92,10 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                 let ids = m["entity_ids"].as_array().unwrap();
                 assert_eq!(
                     ids.len(),
-                    71,
-                    "subscribes exactly to the dashboard's entities"
+                    77,
+                    "subscribes exactly to the dashboard's entities and its areas'"
                 );
+                assert!(ids.contains(&json!("sensor.kitchen_humidity")));
                 assert!(ids.contains(&json!("switch.table_lamp")));
                 send(
                     &mut ws,
@@ -156,6 +165,40 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                     json!({"id": id, "type": "result", "success": true, "result": null}),
                 )
                 .await;
+            }
+            "config/area_registry/list" => {
+                send(
+                    &mut ws,
+                    json!({"id": id, "type": "result", "success": true, "result": areas["areas"]}),
+                )
+                .await
+            }
+            "config/device_registry/list" => send(
+                &mut ws,
+                json!({"id": id, "type": "result", "success": true, "result": areas["devices"]}),
+            )
+            .await,
+            "config/entity_registry/list_for_display" => send(
+                &mut ws,
+                json!({"id": id, "type": "result", "success": true, "result": areas["entities"]}),
+            )
+            .await,
+            "history/history_during_period" => {
+                assert_eq!(m["minimal_response"], true);
+                assert_eq!(m["no_attributes"], true);
+                let ids = m["entity_ids"].as_array().unwrap();
+                assert!(ids.contains(&json!("sensor.nas_temperature")));
+                assert!(m["start_time"].as_str().unwrap().ends_with('Z'));
+                send(&mut ws, json!({"id": id, "type": "result", "success": true, "result": {
+                    "sensor.nas_temperature": [{"s": "40", "a": {}, "lu": 1700000000.0}, {"s": "41", "lu": 1700000300.0}]
+                }})).await;
+            }
+            "recorder/statistics_during_period" => {
+                let sid = m["statistic_ids"][0].as_str().unwrap().to_string();
+                assert!(m["period"] == "hour" || m["period"] == "day");
+                send(&mut ws, json!({"id": id, "type": "result", "success": true, "result": {
+                    sid: [{"start": 1_700_000_000_000.0_f64, "end": 1_700_003_600_000.0_f64, "mean": 2.5}]
+                }})).await;
             }
             "ping" => send(&mut ws, json!({"id": id, "type": "pong"})).await,
             other => panic!("unexpected command {other}"),
@@ -227,13 +270,28 @@ async fn full_session_against_mock_ha() {
         HaEvent::Dashboard(d) => d,
         _ => unreachable!(),
     };
-    assert_eq!(dashboard.views.len(), 6);
+    assert_eq!(dashboard.views.len(), 8);
     match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Icons(_))).await {
         HaEvent::Icons(r) => assert!(r.resources.contains_key("switch")),
         _ => unreachable!(),
     }
     match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Translations(_))).await {
         HaEvent::Translations(t) => assert_eq!(t.state("switch", None, "off"), Some("Spento")),
+        _ => unreachable!(),
+    }
+
+    // Area cards: the registries are read before subscribing.
+    match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Areas(_))).await {
+        HaEvent::Areas(a) => {
+            assert_eq!(a.len(), 2);
+            let kitchen = a.iter().find(|a| a.id == "kitchen").unwrap();
+            assert!(kitchen
+                .entities
+                .contains(&"sensor.kitchen_humidity".to_string()));
+            assert!(kitchen
+                .entities
+                .contains(&"switch.coffee_machine".to_string()));
+        }
         _ => unreachable!(),
     }
 
@@ -271,6 +329,24 @@ async fn full_session_against_mock_ha() {
             assert_eq!(events[1].location.as_deref(), Some("Main Street 1"));
         }
         _ => unreachable!(),
+    }
+
+    // Graphs: the history and each set of statistics, fetched after subscribing.
+    match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::History { .. })).await {
+        HaEvent::History { series } => {
+            assert_eq!(series["sensor.nas_temperature"].len(), 2);
+        }
+        _ => unreachable!(),
+    }
+    for _ in 0..2 {
+        match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Statistics { .. })).await {
+            HaEvent::Statistics { series, .. } => {
+                let points = series.values().next().unwrap();
+                assert_eq!(points[0].start, 1_700_000_000.0);
+                assert_eq!(points[0].mean, Some(2.5));
+            }
+            _ => unreachable!(),
+        }
     }
 
     // Daily is refused, so the client falls back to the hourly forecast.

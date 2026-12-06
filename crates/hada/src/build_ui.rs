@@ -173,6 +173,11 @@ pub struct Built {
     /// Picture cards' images: the key their artwork is stored under (the image
     /// entity, or `picture:<url>`) and the fixed URL (`None`: the entity's picture).
     pub pictures: Vec<(Arc<str>, Option<String>)>,
+    /// History and statistics graphs.
+    pub graphs: Vec<crate::graph::GraphRef>,
+    /// Sensors in an area card's area whose device class was not known yet
+    /// (no state): the dashboard is rebuilt when one gets a state.
+    pub area_pending: std::collections::HashSet<Arc<str>>,
 }
 
 impl Built {
@@ -208,6 +213,11 @@ pub struct Ctx<'a> {
     pub artworks: &'a HashMap<Arc<str>, slint::Image>,
     /// Window width (logical px) for `screen` visibility conditions.
     pub screen_width: f32,
+    /// Fetched history and statistics for graph cards.
+    pub history: &'a HashMap<Arc<str>, hada_core::history::StateHistory>,
+    pub statistics: &'a crate::graph::StatisticsStore,
+    /// Areas of area cards, by id (from the registries).
+    pub areas: &'a HashMap<String, hada_core::area::Area>,
 }
 
 struct Builder<'a> {
@@ -220,6 +230,8 @@ struct Builder<'a> {
     maps: Vec<MapCard>,
     walls: Vec<WallCard>,
     pictures: Vec<(Arc<str>, Option<String>)>,
+    graphs: Vec<crate::graph::GraphRef>,
+    area_pending: std::collections::HashSet<Arc<str>>,
     /// Estimated width of the card being built (logical px).
     width_hint: f32,
 }
@@ -235,6 +247,8 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         maps: Vec::new(),
         walls: Vec::new(),
         pictures: Vec::new(),
+        graphs: Vec::new(),
+        area_pending: std::collections::HashSet::new(),
         width_hint: content_width,
     };
     let mut views = Vec::with_capacity(dash.views.len());
@@ -251,6 +265,8 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         maps: b.maps,
         walls: b.walls,
         pictures: b.pictures,
+        graphs: b.graphs,
+        area_pending: b.area_pending,
     }
 }
 
@@ -1032,10 +1048,44 @@ impl Builder<'_> {
                         });
                 }
             }
-            CardKind::Sensor { entity, unit } => {
+            CardKind::Sensor {
+                entity,
+                unit,
+                attribute,
+            } => {
                 leaf.kind = 3;
                 leaf.unit = unit.as_deref().unwrap_or("").into();
-                self.push_row(&rows_model, card_id, entity, false, None, 0);
+                match attribute {
+                    None => self.push_row(&rows_model, card_id, entity, false, None, 0),
+                    // An entity card showing an attribute: an attribute row (unit as suffix).
+                    Some(attr) => {
+                        let unit = unit.as_deref().map(|u| format!(" {u}")).unwrap_or_default();
+                        let spec = RowSpec {
+                            entity: entity.clone(),
+                            interactive: false,
+                            action_name: None,
+                            attribute: Some(format!("\u{1}{attr}\u{1}{unit}")),
+                            hide: None,
+                        };
+                        let mut row = RowData::default();
+                        fill_row(
+                            &mut row,
+                            &spec,
+                            self.ctx.store.get(&entity.entity_id),
+                            self.ctx.icons,
+                            self.ctx.translations,
+                        );
+                        rows_model.push(row);
+                        self.index
+                            .entry(entity.entity_id.clone())
+                            .or_default()
+                            .push(RowRef::Row {
+                                model: rows_model.clone(),
+                                index: 0,
+                                spec,
+                            });
+                    }
+                }
             }
             CardKind::Gauge {
                 entity,
@@ -1269,6 +1319,7 @@ impl Builder<'_> {
                 entity,
                 target,
                 action,
+                overlay,
             } => {
                 leaf.kind = 14;
                 // Until the image arrives: a 16:9 frame (album art and cameras are
@@ -1294,6 +1345,26 @@ impl Builder<'_> {
                     ..RowData::default()
                 });
                 fill_picture(&mut leaf, self.ctx.artworks.get(&key));
+                // The bar over the image: rows[1] (name and state) or rows[1..] (icons).
+                match overlay {
+                    PictureOverlay::None => {}
+                    PictureOverlay::Entity {
+                        entity: e,
+                        name,
+                        state,
+                    } => {
+                        leaf.min = 1.0;
+                        leaf.show_name = *name;
+                        leaf.show_state = *state;
+                        self.push_row(&rows_model, card_id, e, false, None, 0);
+                    }
+                    PictureOverlay::Glance { entities } => {
+                        leaf.min = 2.0;
+                        for e in entities {
+                            self.push_row(&rows_model, card_id, e, true, None, 0);
+                        }
+                    }
+                }
                 if !key.is_empty() {
                     if let Some(slot) = &slot {
                         self.index
@@ -1378,6 +1449,117 @@ impl Builder<'_> {
                     filled: false,
                 });
             }
+            CardKind::Area { area } => {
+                leaf.kind = 14;
+                leaf.min = 3.0;
+                leaf.aspect = 9.0 / 16.0;
+                rows_model.push(RowData {
+                    entity_id: format!("card:{card_id}").into(),
+                    ..RowData::default()
+                });
+                let info = self.ctx.areas.get(area);
+                if leaf.title.is_empty() {
+                    let name = info.map_or(area.as_str(), |a| a.name.as_str());
+                    leaf.title = name.into();
+                }
+                leaf.glyph = glyph_str(
+                    info.and_then(|a| a.icon.as_deref())
+                        .unwrap_or("mdi:texture-box"),
+                );
+                if let Some(a) = info {
+                    // The area's picture, fetched like a picture card's image.
+                    if let Some(p) = &a.picture {
+                        let key: Arc<str> = format!("picture:{p}").into();
+                        fill_picture(&mut leaf, self.ctx.artworks.get(&key));
+                        if let Some(slot) = &slot {
+                            self.index
+                                .entry(key.clone())
+                                .or_default()
+                                .push(RowRef::Picture { slot: slot.clone() });
+                        }
+                        if !self.pictures.iter().any(|(k, _)| *k == key) {
+                            self.pictures.push((key, Some(p.clone())));
+                        }
+                    }
+                    for id in &a.entities {
+                        if (id.starts_with("sensor.") || id.starts_with("binary_sensor."))
+                            && self.ctx.store.get(id).is_none()
+                        {
+                            self.area_pending.insert(id.as_str().into());
+                        }
+                    }
+                    let class = |id: &str| {
+                        self.ctx
+                            .store
+                            .get(id)
+                            .and_then(|s| s.device_class())
+                            .map(str::to_string)
+                    };
+                    // rows[1..]: one sensor per class (kind 11), alerts (12), toggles (0).
+                    for dc in hada_core::area::SENSOR_CLASSES {
+                        if let Some(id) = a.entities.iter().find(|id| {
+                            id.starts_with("sensor.") && class(id).as_deref() == Some(dc)
+                        }) {
+                            self.push_row(
+                                &rows_model,
+                                card_id,
+                                &EntityRef::new(id),
+                                false,
+                                None,
+                                11,
+                            );
+                        }
+                    }
+                    for id in &a.entities {
+                        if id.starts_with("binary_sensor.")
+                            && class(id).is_some_and(|c| {
+                                hada_core::area::ALERT_CLASSES.contains(&c.as_str())
+                            })
+                        {
+                            self.push_row(
+                                &rows_model,
+                                card_id,
+                                &EntityRef::new(id),
+                                false,
+                                None,
+                                12,
+                            );
+                        }
+                    }
+                    for id in &a.entities {
+                        if hada_core::area::TOGGLE_DOMAINS.contains(&domain::domain_of(id)) {
+                            self.push_row(&rows_model, card_id, &EntityRef::new(id), true, None, 0);
+                        }
+                    }
+                }
+            }
+            CardKind::History { entities, hours } => {
+                self.graph(
+                    &mut leaf,
+                    slot,
+                    crate::graph::GraphSpec::History {
+                        entities: entities.clone(),
+                        hours: *hours,
+                    },
+                );
+            }
+            CardKind::Statistics {
+                entities,
+                days,
+                period,
+                stat,
+            } => {
+                self.graph(
+                    &mut leaf,
+                    slot,
+                    crate::graph::GraphSpec::Statistics {
+                        entities: entities.clone(),
+                        days: *days,
+                        period: period.clone(),
+                        stat: stat.clone(),
+                    },
+                );
+            }
             CardKind::Unsupported { entities } => {
                 leaf.kind = 8;
                 for e in entities {
@@ -1387,6 +1569,36 @@ impl Builder<'_> {
             CardKind::Grid { .. } => unreachable!("grids are handled in card()"),
         }
         leaf
+    }
+
+    fn graph(
+        &mut self,
+        leaf: &mut LeafCard,
+        slot: Option<CardSlot>,
+        spec: crate::graph::GraphSpec,
+    ) {
+        leaf.kind = 16;
+        let Some(slot) = slot else { return };
+        let g = crate::graph::GraphRef {
+            slot,
+            spec,
+            card_id: leaf.card_id as usize,
+            width: self.width_hint.max(200.0),
+            plot_width: None,
+        };
+        crate::graph::fill(
+            leaf,
+            &g,
+            &crate::graph::Sources {
+                store: self.ctx.store,
+                history: self.ctx.history,
+                statistics: self.ctx.statistics,
+                translations: self.ctx.translations,
+                locale: self.ctx.locale,
+                now: hada_core::timefmt::now_unix(),
+            },
+        );
+        self.graphs.push(g);
     }
 
     fn push_entities_row(&mut self, rows_model: &Rc<VecModel<RowData>>, card_id: usize, r: &Row) {
@@ -1835,6 +2047,9 @@ mod tests {
                 locale: &LOCALE_IT,
                 artworks: &artworks,
                 screen_width: 900.0,
+                history: &HashMap::new(),
+                statistics: &HashMap::new(),
+                areas: &HashMap::new(),
             },
             900.0,
         );

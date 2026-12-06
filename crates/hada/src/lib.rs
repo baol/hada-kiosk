@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod build_ui;
+pub mod graph;
 #[cfg(feature = "screenshot")]
 pub mod headless;
 pub mod mdi;
