@@ -147,6 +147,29 @@ fn entity_ref(id: &str, name: &Option<String>, icon: &Option<String>) -> EntityR
     }
 }
 
+/// A tile's `state_content`: one name or a list of them.
+fn state_content(v: Option<&serde_json::Value>) -> Vec<String> {
+    let names: Vec<String> = match v {
+        Some(serde_json::Value::String(s)) => vec![s.clone()],
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    };
+    names.into_iter().filter(|n| !n.trim().is_empty()).collect()
+}
+
+/// `32px`, `32` or `"32"` → 32 (clamped to 8–400); other units are ignored.
+fn px(v: &serde_json::Value) -> Option<u32> {
+    let n = match v {
+        serde_json::Value::Number(n) => n.as_f64()?,
+        serde_json::Value::String(s) => s.trim().trim_end_matches("px").trim().parse().ok()?,
+        _ => return None,
+    };
+    (n.is_finite() && n > 0.0).then(|| n.round().clamp(8.0, 400.0) as u32)
+}
+
 fn grid_opts(c: &CardConfig, default_columns: u32, default_rows: Option<u32>) -> GridOpts {
     let mut g = GridOpts {
         columns: default_columns,
@@ -219,6 +242,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     hide_state: c.hide_state.unwrap_or(false),
                     vertical,
                     tap_toggles,
+                    state_content: state_content(c.extra.get("state_content")),
                 },
                 grid,
             )
@@ -372,6 +396,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     hide_state: false,
                     vertical: true,
                     tap_toggles: c.card_type == "light",
+                    state_content: Vec::new(),
                 },
                 grid,
             )
@@ -530,6 +555,12 @@ pub fn card(c: &CardConfig) -> CardNode {
                     name: c.name.clone(),
                     icon: c.icon.clone(),
                     action: c.tap_action.as_ref().and_then(action),
+                    look: ButtonLook {
+                        show_name: c.show_name.unwrap_or(true),
+                        show_icon: c.show_icon.unwrap_or(true),
+                        show_state: c.show_state.unwrap_or(false),
+                        icon_height: c.extra.get("icon_height").and_then(px),
+                    },
                 },
                 grid_opts(c, 6, Some(2)),
             )
@@ -1044,6 +1075,58 @@ mod tests {
         let ids = d.entity_ids();
         assert!(ids.contains("select.apple_music_playlist"));
         assert!(ids.contains("input_select.house_mode"));
+    }
+
+    #[test]
+    fn button_look_and_tile_state_content() {
+        let yaml = r#"
+views:
+  - cards:
+      - type: tile
+        entity: sensor.np
+        state_content: [state, artist]
+      - type: tile
+        entity: sensor.np
+        state_content: last_changed
+      - type: button
+        entity: switch.power
+        show_name: false
+        show_state: true
+        icon_height: 32px
+      - type: button
+        icon: mdi:skip-next
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        let content = |i: usize| match &cards[i].kind {
+            CardKind::Tile { state_content, .. } => state_content.clone(),
+            k => panic!("{k:?}"),
+        };
+        assert_eq!(content(0), ["state", "artist"]);
+        assert_eq!(content(1), ["last_changed"]);
+        let look = |i: usize| match &cards[i].kind {
+            CardKind::Button { look, .. } => look.clone(),
+            k => panic!("{k:?}"),
+        };
+        assert_eq!(
+            look(2),
+            ButtonLook {
+                show_name: false,
+                show_icon: true,
+                show_state: true,
+                icon_height: Some(32),
+            }
+        );
+        assert_eq!(look(3), ButtonLook::default());
+        assert_eq!(
+            d.extra_attributes().into_iter().collect::<Vec<_>>(),
+            ["artist"],
+            "only attribute names, not state / last_changed"
+        );
+        assert_eq!(px(&serde_json::json!(" 40 px")), Some(40));
+        assert_eq!(px(&serde_json::json!("3em")), None);
     }
 
     #[test]
