@@ -174,9 +174,11 @@ pub enum HaCommand {
         max_side: u32,
     },
     /// Download a cover of a cover wall as a small thumbnail (answered with
-    /// `HaEvent::Cover`). At most a few download at once.
+    /// `HaEvent::Cover`). At most a few download at once. Files are kept in
+    /// `cache` when given.
     FetchCover {
         url: String,
+        cache: Option<std::path::PathBuf>,
     },
     /// Download the tiles of a map card's view and stitch them (answered with
     /// `HaEvent::Map`). Tiles are kept in `cache` when given.
@@ -400,7 +402,7 @@ where
                         error: "not connected".into(),
                     }),
                     // The UI asks again when the dashboard is rebuilt on reconnecting.
-                    Some(HaCommand::FetchCover { url }) => emit(HaEvent::Cover { url, image: None }),
+                    Some(HaCommand::FetchCover { url, .. }) => emit(HaEvent::Cover { url, image: None }),
                     Some(HaCommand::FetchArtwork { .. } | HaCommand::FetchMap { .. }) => {}
                 },
             }
@@ -764,12 +766,12 @@ where
                         let _ = tx.send(HaEvent::Artwork { entity_id, url, image });
                     });
                 }
-                Some(HaCommand::FetchCover { url }) => {
+                Some(HaCommand::FetchCover { url, cache }) => {
                     let tx = art_tx.clone();
                     let slots = cover_slots.clone();
                     tokio::spawn(async move {
                         let _slot = slots.acquire().await;
-                        let image = match artwork::fetch_sized(&url, crate::wall::THUMB_SIDE).await {
+                        let image = match artwork::fetch_cached(&url, crate::wall::THUMB_SIDE, cache.as_deref()).await {
                             Ok(a) => Some(a),
                             Err(e) => {
                                 tracing::warn!("cover {url}: {e}");

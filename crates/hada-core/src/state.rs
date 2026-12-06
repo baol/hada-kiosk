@@ -55,6 +55,8 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "options",
     // cover wall (apple-music-mqtt): the covers, and the item playing now
     "items",
+    "kind",
+    "cover",
     "source_id",
     "assumed_state",
     "restored",

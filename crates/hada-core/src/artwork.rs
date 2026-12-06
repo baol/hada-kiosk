@@ -2,6 +2,7 @@
 //! thread, so the UI only receives a small RGBA image.
 
 use crate::ha::http;
+use std::path::{Path, PathBuf};
 
 /// Artwork is shown at most this many pixels wide or high.
 pub const MAX_SIDE: u32 = 384;
@@ -44,6 +45,90 @@ pub async fn fetch_sized(url: &str, max_side: u32) -> Result<Artwork, ArtworkErr
         return Err(ArtworkError::Status(resp.status));
     }
     decode_sized(&resp.bytes, max_side)
+}
+
+/// Like [`fetch_sized`], but keeps the downloaded file in `cache` (when given)
+/// and reads it from there next time. The URL of an album cover names one
+/// image for good, so cached files never expire; [`prune_cache`] bounds them.
+pub async fn fetch_cached(
+    url: &str,
+    max_side: u32,
+    cache: Option<&Path>,
+) -> Result<Artwork, ArtworkError> {
+    let file = cache.map(|c| cache_file(c, url));
+    if let Some(f) = &file {
+        if let Ok(bytes) = std::fs::read(f) {
+            match decode_sized(&bytes, max_side) {
+                Ok(a) => {
+                    // Mark it as used, so pruning drops the covers not seen for longest.
+                    if let Ok(h) = std::fs::File::options().write(true).open(f) {
+                        let _ = h.set_modified(std::time::SystemTime::now());
+                    }
+                    return Ok(a);
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_file(f);
+                }
+            }
+        }
+    }
+    let resp = http::get(url).await?;
+    if resp.status != 200 {
+        return Err(ArtworkError::Status(resp.status));
+    }
+    let art = decode_sized(&resp.bytes, max_side)?;
+    if let Some(f) = &file {
+        if let Err(e) = write_atomic(f, &resp.bytes) {
+            tracing::warn!("cannot cache cover {}: {e}", f.display());
+        }
+    }
+    Ok(art)
+}
+
+/// The cache file of `url`: a stable (FNV-1a) hash of it.
+fn cache_file(cache: &Path, url: &str) -> PathBuf {
+    let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    cache.join(format!("{hash:016x}.img"))
+}
+
+/// Write through a temporary file, so a crash never leaves half an image.
+fn write_atomic(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, file)
+}
+
+/// Keep the `keep` most recently used files of a cover cache, delete the rest
+/// (and leftover temporary files). Returns how many were deleted.
+pub fn prune_cache(cache: &Path, keep: usize) -> usize {
+    let Ok(dir) = std::fs::read_dir(cache) else {
+        return 0;
+    };
+    let mut files = Vec::new();
+    let mut deleted = 0;
+    for e in dir.flatten() {
+        let path = e.path();
+        match path.extension().and_then(|x| x.to_str()) {
+            Some("img") => {
+                let used = e.metadata().and_then(|m| m.modified()).ok();
+                files.push((used, path));
+            }
+            Some("tmp") => deleted += usize::from(std::fs::remove_file(&path).is_ok()),
+            _ => {}
+        }
+    }
+    if files.len() > keep {
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
+        for (_, path) in files.drain(keep..) {
+            deleted += usize::from(std::fs::remove_file(&path).is_ok());
+        }
+    }
+    deleted
 }
 
 /// Decode JPEG/PNG/WebP and shrink it to fit `MAX_SIDE`.
@@ -91,5 +176,30 @@ mod tests {
         assert!(decode(b"not an image").is_err());
         let thumb = decode_sized(&png(300, 300), 160).unwrap();
         assert_eq!((thumb.width, thumb.height), (160, 160));
+    }
+
+    #[test]
+    fn cover_cache() {
+        let dir = std::env::temp_dir().join(format!("hada-covers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = cache_file(&dir, "https://example.com/a.jpg");
+        assert_eq!(a, cache_file(&dir, "https://example.com/a.jpg"));
+        assert_ne!(a, cache_file(&dir, "https://example.com/b.jpg"));
+        write_atomic(&a, &png(300, 300)).unwrap();
+        // A cached file is read without touching the network (the URL does not resolve).
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let thumb = rt
+            .block_on(fetch_cached("https://example.com/a.jpg", 160, Some(&dir)))
+            .unwrap();
+        assert_eq!((thumb.width, thumb.height), (160, 160));
+        for i in 0..5 {
+            write_atomic(&cache_file(&dir, &i.to_string()), b"x").unwrap();
+        }
+        std::fs::write(dir.join("stale.tmp"), b"x").unwrap();
+        assert_eq!(prune_cache(&dir, 4), 3);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

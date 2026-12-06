@@ -80,6 +80,8 @@ pub struct App {
     map_images: std::collections::HashMap<String, (hada_core::map::MapView, slint::Image)>,
     /// Where map tiles are kept between runs.
     tile_cache: Option<std::path::PathBuf>,
+    /// Downloaded cover-wall images.
+    cover_cache: Option<std::path::PathBuf>,
     /// Map requests made without a network thread (served by the screenshot mode).
     pub map_queue: Vec<HaCommand>,
     /// Decoded cover-wall thumbnails by URL, bounded so long walls fit old tablets.
@@ -98,6 +100,8 @@ const GRAPH_TICK: Duration = Duration::from_secs(60);
 const COVER_CACHE: usize = 240;
 /// Tiles before and after the visible ones whose covers are fetched too.
 const COVER_MARGIN: usize = 12;
+/// Cover images kept on disk (a few tens of KB each).
+const COVER_CACHE_FILES: usize = 5000;
 
 impl App {
     /// Create the state, install it in the thread-local and wire the UI callbacks.
@@ -111,6 +115,15 @@ impl App {
     ) -> Rc<RefCell<App>> {
         let icon_cache_path = cache_dir.as_ref().map(|d| d.join("icons.json"));
         let tile_cache = cache_dir.as_ref().map(|d| d.join("tiles"));
+        let cover_cache = cache_dir.as_ref().map(|d| d.join("covers"));
+        if let Some(dir) = cover_cache.clone() {
+            std::thread::spawn(move || {
+                let n = hada_core::artwork::prune_cache(&dir, COVER_CACHE_FILES);
+                if n > 0 {
+                    tracing::info!("pruned {n} cached covers");
+                }
+            });
+        }
         let translations_cache_path = cache_dir
             .as_ref()
             .map(|d| d.join(format!("translations-{language}.json")));
@@ -162,6 +175,7 @@ impl App {
             map_requested: std::collections::HashMap::new(),
             map_images: std::collections::HashMap::new(),
             tile_cache,
+            cover_cache,
             map_queue: Vec::new(),
             covers: hada_core::wall::Lru::new(COVER_CACHE),
             covers_requested: std::collections::HashSet::new(),
@@ -1030,7 +1044,10 @@ impl App {
             self.covers_requested.insert(url.clone());
             match &self.cmd_tx {
                 Some(tx) => {
-                    let _ = tx.send(HaCommand::FetchCover { url });
+                    let _ = tx.send(HaCommand::FetchCover {
+                        url,
+                        cache: self.cover_cache.clone(),
+                    });
                 }
                 None => self.cover_queue.push(url),
             }
