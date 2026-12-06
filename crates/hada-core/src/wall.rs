@@ -4,7 +4,6 @@
 
 use crate::actions::ServiceCall;
 use crate::state::EntityState;
-use serde::Deserialize;
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
@@ -18,17 +17,12 @@ pub const DEFAULT_TILE: u32 = 120;
 pub const THUMB_SIDE: u32 = 160;
 
 /// One cover on the wall.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WallItem {
-    #[serde(default)]
     pub kind: String,
-    #[serde(default)]
     pub id: String,
-    #[serde(default)]
     pub name: String,
-    #[serde(default)]
     pub artist: Option<String>,
-    #[serde(default)]
     pub cover: Option<String>,
 }
 
@@ -71,15 +65,41 @@ pub fn thumb_url(url: &str, side: u32) -> String {
 }
 
 /// The `items` attribute of the wall's sensor; malformed entries are skipped.
+///
+/// apple-music-mqtt publishes rows `[id, name, artist, cover]`, with the
+/// items' `kind` and a `cover` URL template (`{}` stands for a row's cover) as
+/// attributes beside them; a cover that is already a URL is used as it is.
 pub fn items(st: &EntityState) -> Vec<WallItem> {
-    match st.attributes.get("items") {
-        Some(serde_json::Value::Array(a)) => a
-            .iter()
-            .filter_map(|v| WallItem::deserialize(v).ok())
-            .filter(|i| !i.id.is_empty())
-            .collect(),
-        _ => Vec::new(),
-    }
+    use serde_json::Value;
+    let Some(Value::Array(rows)) = st.attributes.get("items") else {
+        return Vec::new();
+    };
+    let kind = st.attr_str("kind").unwrap_or_default();
+    let template = st.attr_str("cover").unwrap_or("{}");
+    let text = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    rows.iter()
+        .filter_map(|v| match v {
+            Value::Array(r) => Some(WallItem {
+                kind: kind.to_string(),
+                id: text(r.first()).unwrap_or_default(),
+                name: text(r.get(1)).unwrap_or_default(),
+                artist: text(r.get(2)),
+                cover: text(r.get(3)).map(|c| {
+                    if c.starts_with("http://") || c.starts_with("https://") {
+                        c
+                    } else {
+                        template.replacen("{}", &c, 1)
+                    }
+                }),
+            }),
+            _ => None,
+        })
+        .filter(|i| !i.id.is_empty())
+        .collect()
 }
 
 /// The item playing now: the `source_id` attribute of the now-playing sensor.
@@ -169,15 +189,21 @@ mod tests {
 
     #[test]
     fn parses_items_and_current() {
-        let st = EntityState::new("3").with_attr(
-            "items",
-            json!([
-                {"kind": "album", "id": "l.1", "name": "Paper Boats", "artist": "Mina", "cover": "https://is1-ssl.mzstatic.com/image/thumb/Music/x/300x300bb.jpg"},
-                {"kind": "playlist", "id": "p.2", "name": "  émotions", "artist": null, "cover": null},
-                {"kind": "album", "name": "no id"},
-                "garbage"
-            ]),
-        );
+        let st = EntityState::new("3")
+            .with_attr("kind", json!("playlist"))
+            .with_attr(
+                "cover",
+                json!("https://is1-ssl.mzstatic.com/image/thumb/{}/300x300bb.jpg"),
+            )
+            .with_attr(
+                "items",
+                json!([
+                    ["l.1", "Paper Boats", "Mina", "Music/x"],
+                    ["p.2", "  émotions", "", null],
+                    [null, "no id"],
+                    "garbage"
+                ]),
+            );
         let items = items(&st);
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].artist.as_deref(), Some("Mina"));
@@ -209,6 +235,59 @@ mod tests {
         ] {
             assert_eq!(thumb_url(other, 160), other);
         }
+    }
+
+    #[test]
+    fn store_keeps_what_the_wall_reads() {
+        let attrs = json!({"kind": "album", "cover": "https://x/{}/a.jpg", "items": [["l.1", "A", "", "p"]],
+                           "source_id": "l.1", "unrelated": 1});
+        let kept = crate::state::prune_attributes(attrs.as_object().unwrap().clone());
+        for k in ["kind", "cover", "items", "source_id"] {
+            assert!(kept.contains_key(k), "{k} is dropped");
+        }
+        let st = EntityState {
+            attributes: kept,
+            ..EntityState::new("1")
+        };
+        assert_eq!(items(&st)[0].cover.as_deref(), Some("https://x/p/a.jpg"));
+    }
+
+    #[test]
+    fn compact_items() {
+        let st = EntityState::new("2")
+            .with_attr("kind", json!("album"))
+            .with_attr(
+                "cover",
+                json!("https://is1-ssl.mzstatic.com/image/thumb/{}/300x300bb.jpg"),
+            )
+            .with_attr(
+                "items",
+                json!([
+                    ["a1", "Blue", "Joni Mitchell", "Music/v4/ab/cd.jpg"],
+                    ["a2", "Untitled", null, ""],
+                    ["a3", "Elsewhere", "X", "https://example.com/c.jpg"],
+                    ["", "no id"],
+                    {"kind": "playlist", "id": "p1", "name": "Old format"}
+                ]),
+            );
+        let it = items(&st);
+        // Rows without an id, and anything that is not a row, are skipped.
+        assert_eq!(it.len(), 3);
+        assert_eq!(it[0].kind, "album");
+        assert_eq!(it[0].artist.as_deref(), Some("Joni Mitchell"));
+        assert_eq!(
+            it[0].cover.as_deref(),
+            Some("https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd.jpg/300x300bb.jpg")
+        );
+        assert_eq!(
+            it[0].thumb_url().as_deref(),
+            Some("https://is1-ssl.mzstatic.com/image/thumb/Music/v4/ab/cd.jpg/160x160bb.jpg")
+        );
+        assert_eq!(
+            (it[1].artist.as_deref(), it[1].cover.as_deref()),
+            (None, None)
+        );
+        assert_eq!(it[2].cover.as_deref(), Some("https://example.com/c.jpg"));
     }
 
     #[test]
