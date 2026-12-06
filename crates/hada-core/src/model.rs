@@ -134,6 +134,8 @@ pub enum CardKind {
         entity: EntityRef,
         unit: Option<String>,
         attribute: Option<String>,
+        /// `graph: line`: a small graph of the last this many hours.
+        graph_hours: Option<u32>,
     },
     Gauge {
         entity: EntityRef,
@@ -527,6 +529,10 @@ impl CardNode {
                 let cols = columns.unwrap_or(5).max(1);
                 header + items.len().div_ceil(cols as usize) as u32 * 2
             }
+            CardKind::Sensor {
+                graph_hours: Some(_),
+                ..
+            } => 3,
             CardKind::Sensor { .. } => 2,
             CardKind::Gauge { .. } => 3,
             CardKind::Grid { columns, cards, .. } => {
@@ -610,11 +616,18 @@ impl Dashboard {
     pub fn history_entities(&self) -> std::collections::BTreeMap<Arc<str>, u32> {
         let mut out = std::collections::BTreeMap::new();
         self.for_each_card(&mut |c| {
-            if let CardKind::History { entities, hours } = &c.kind {
-                for e in entities {
-                    let h = out.entry(e.entity_id.clone()).or_insert(0);
-                    *h = (*h).max(*hours);
-                }
+            let (entities, hours) = match &c.kind {
+                CardKind::History { entities, hours } => (entities.as_slice(), *hours),
+                CardKind::Sensor {
+                    entity,
+                    graph_hours: Some(hours),
+                    ..
+                } => (std::slice::from_ref(entity), *hours),
+                _ => return,
+            };
+            for e in entities {
+                let h = out.entry(e.entity_id.clone()).or_insert(0);
+                *h = (*h).max(hours);
             }
         });
         out

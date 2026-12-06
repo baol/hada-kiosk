@@ -265,13 +265,17 @@ pub fn card(c: &CardConfig) -> CardNode {
         }
         "sensor" => {
             let id = c.entity.clone().unwrap_or_default();
+            let graph_hours = (c.graph.as_deref() == Some("line"))
+                .then(|| c.hours_to_show.unwrap_or(24).clamp(1, 24 * 31));
             (
                 CardKind::Sensor {
                     entity: entity_ref(&id, &c.name, &c.icon),
                     unit: c.unit.clone(),
                     attribute: None,
+                    graph_hours,
                 },
-                grid_opts(c, 6, Some(2)),
+                // Room for the graph under the value.
+                grid_opts(c, 6, Some(if graph_hours.is_some() { 3 } else { 2 })),
             )
         }
         "area" => (
@@ -337,6 +341,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                         .get("attribute")
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
+                    graph_hours: None,
                 },
                 grid_opts(c, 6, Some(2)),
             )
@@ -1243,6 +1248,13 @@ views:
         entities: [light.hall]
       - type: area
         area: kitchen
+      - type: sensor
+        entity: sensor.c
+        graph: line
+        hours_to_show: 6
+      - type: sensor
+        entity: sensor.d
+        graph: none
 "#;
         let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
         let Layout::Masonry(cards) = &d.views[0].layout else {
@@ -1314,6 +1326,22 @@ views:
             }
         );
         assert_eq!(d.area_ids(), ["kitchen"]);
+        assert!(matches!(
+            &cards[9].kind,
+            CardKind::Sensor {
+                graph_hours: Some(6),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &cards[10].kind,
+            CardKind::Sensor {
+                graph_hours: None,
+                ..
+            }
+        ));
+        assert_eq!(d.history_entities().get("sensor.c"), Some(&6));
+        assert!(!d.history_entities().contains_key("sensor.d"));
         assert_eq!(d.history_entities().get("sensor.b"), Some(&744));
         let reqs = d.statistics_requests();
         assert_eq!(reqs.len(), 2);

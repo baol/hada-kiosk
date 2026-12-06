@@ -376,6 +376,16 @@ views:
               - person.alex
       - type: grid
         cards:
+          # A sensor card with its small graph of the last day.
+          - type: sensor
+            entity: sensor.nas_temperature
+            name: NAS
+            graph: line
+          - type: sensor
+            entity: sensor.nas_cpu_utilization_total
+            name: NAS CPU
+            graph: line
+            hours_to_show: 12
           - type: statistics-graph
             title: Living room, this week
             entities:

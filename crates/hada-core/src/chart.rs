@@ -95,6 +95,40 @@ pub fn value_axis(min: f64, max: f64, max_ticks: usize) -> Axis {
     Axis { lo, hi, ticks }
 }
 
+/// A compact value axis: two ticks, at exactly the lowest and highest value,
+/// with enough decimals to tell them apart (the sensor card's small graph).
+pub fn tight_axis(min: f64, max: f64) -> Axis {
+    let (mut lo, mut hi) = if min.is_finite() && max.is_finite() && min <= max {
+        (min, max)
+    } else {
+        (0.0, 1.0)
+    };
+    if hi - lo < 1e-9 {
+        let pad = if lo.abs() > 1e-9 {
+            lo.abs() * 0.05
+        } else {
+            0.5
+        };
+        lo -= pad;
+        hi += pad;
+    }
+    let decimals = (-((hi - lo) / 10.0).log10()).ceil().clamp(0.0, 3.0) as usize;
+    Axis {
+        lo,
+        hi,
+        ticks: vec![
+            Tick {
+                pos: 0.0,
+                label: number(lo, decimals),
+            },
+            Tick {
+                pos: 1.0,
+                label: number(hi, decimals),
+            },
+        ],
+    }
+}
+
 /// `v` with `decimals` decimals, never "-0".
 pub fn number(v: f64, decimals: usize) -> String {
     let s = format!("{v:.decimals$}");
@@ -429,6 +463,16 @@ mod tests {
         let a = value_axis(21.0, 21.0, 5);
         assert!(a.lo < 21.0 && a.hi > 21.0);
         assert_eq!(number(-0.0001, 1), "0.0");
+    }
+
+    #[test]
+    fn tight_axis_labels_its_ends() {
+        let a = tight_axis(19.04, 21.47);
+        assert_eq!(labels(&a), ["19.0", "21.5"]);
+        let a = tight_axis(120.0, 2400.0);
+        assert_eq!(labels(&a), ["120", "2400"]);
+        let a = tight_axis(5.0, 5.0);
+        assert!(a.lo < 5.0 && a.hi > 5.0);
     }
 
     #[test]

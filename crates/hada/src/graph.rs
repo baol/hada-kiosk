@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// Height of a plot (logical px), as in `GraphCard`.
 pub const PLOT_HEIGHT: f32 = 120.0;
+/// Height of a sensor card's small graph, as in `SensorCard`.
+pub const SPARK_HEIGHT: f32 = 40.0;
 /// Horizontal padding of a card (both sides).
 const CARD_PADDING: f32 = 24.0;
 
@@ -37,6 +39,8 @@ pub enum GraphSpec {
         period: String,
         stat: String,
     },
+    /// A sensor card's `graph: line`: one entity, compact, no timelines.
+    Sensor { entity: EntityRef, hours: u32 },
 }
 
 impl GraphSpec {
@@ -45,6 +49,7 @@ impl GraphSpec {
             GraphSpec::History { entities, .. } | GraphSpec::Statistics { entities, .. } => {
                 entities
             }
+            GraphSpec::Sensor { entity, .. } => std::slice::from_ref(entity),
         }
     }
 }
@@ -112,8 +117,11 @@ fn is_missing(s: &str) -> bool {
 /// Rewrite a graph card's plots, timelines and axes.
 pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
     let now = src.now;
+    let compact = matches!(g.spec, GraphSpec::Sensor { .. });
     let (start, history) = match &g.spec {
-        GraphSpec::History { hours, .. } => (now - f64::from(*hours) * 3600.0, true),
+        GraphSpec::History { hours, .. } | GraphSpec::Sensor { hours, .. } => {
+            (now - f64::from(*hours) * 3600.0, true)
+        }
         GraphSpec::Statistics { days, .. } => (now - f64::from(*days) * 86_400.0, false),
     };
     let mut numeric: Vec<Numeric> = Vec::new();
@@ -125,7 +133,7 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
         let name = display_name(e, st);
         let unit = st.and_then(|s| s.unit()).map(str::to_string);
         match &g.spec {
-            GraphSpec::History { .. } => {
+            GraphSpec::History { .. } | GraphSpec::Sensor { .. } => {
                 // Until the history arrives: the current state since it changed.
                 let states: StateHistory = match src.history.get(&e.entity_id) {
                     Some(h) => h.clone(),
@@ -225,7 +233,18 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
                     (lo.min(v), hi.max(v))
                 });
-            chart::value_axis(lo, hi, chart::y_ticks_for(PLOT_HEIGHT))
+            if compact {
+                // Lowest and highest value, with the unit (the card has no axis title).
+                let mut a = chart::tight_axis(lo, hi);
+                if let Some(u) = &numeric[members[0]].unit {
+                    for t in &mut a.ticks {
+                        t.label = format!("{} {u}", t.label);
+                    }
+                }
+                a
+            } else {
+                chart::value_axis(lo, hi, chart::y_ticks_for(PLOT_HEIGHT))
+            }
         })
         .collect();
     // The y labels' column: as wide as the widest label of any plot, so plots
@@ -241,7 +260,8 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
         .unwrap_or(g.width - CARD_PADDING - gutter)
         .max(60.0)
         .round();
-    let size = (f64::from(plot_width), f64::from(PLOT_HEIGHT));
+    let plot_height = if compact { SPARK_HEIGHT } else { PLOT_HEIGHT };
+    let size = (f64::from(plot_width), f64::from(plot_height));
     let offset = |t: f64| timefmt::local_offset(t);
     let x = chart::time_axis(start, now, plot_width, src.locale, &offset);
 
@@ -272,6 +292,9 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
             lines: ModelRc::new(VecModel::from(lines)),
         });
     }
+    if compact {
+        lines_states.clear();
+    }
     for (name, states) in lines_states {
         let raw: Vec<(f64, String)> = states
             .iter()
@@ -300,6 +323,12 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
     leaf.min = gutter;
     leaf.max = plot_width;
     leaf.x_ticks = if empty { ModelRc::default() } else { ticks(&x) };
+    if compact {
+        // The value above says what it is; no title, no "loading" text.
+        leaf.plots = ModelRc::new(VecModel::from(plots));
+        leaf.timelines = ModelRc::default();
+        return;
+    }
     leaf.x_title = if empty {
         "".into()
     } else {

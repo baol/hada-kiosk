@@ -1052,7 +1052,19 @@ impl Builder<'_> {
                 entity,
                 unit,
                 attribute,
+                graph_hours,
             } => {
+                if let Some(hours) = graph_hours {
+                    // `graph: line`: a small graph under the value (leaf.plots).
+                    self.graph(
+                        &mut leaf,
+                        slot.clone(),
+                        crate::graph::GraphSpec::Sensor {
+                            entity: entity.clone(),
+                            hours: *hours,
+                        },
+                    );
+                }
                 leaf.kind = 3;
                 leaf.unit = unit.as_deref().unwrap_or("").into();
                 match attribute {

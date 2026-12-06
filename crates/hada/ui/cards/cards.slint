@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile } from "../types.slint";
+import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, GraphPlot } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
 export global Picker {
@@ -414,6 +414,20 @@ export component GlanceCard inherits Card {
 export component SensorCard inherits Card {
     in property <LeafCard> card;
     property <RowData> main: root.card.rows[0];
+    // `graph: line`: a small graph of plots[0] under the value; the y labels
+    // are its lowest and highest value, the x labels times (thinned to fit).
+    property <length> gutter: root.card.min * 1px;
+    property <length> spark-h: 40px;
+    property <GraphPlot> spark: root.card.plots[0];
+    property <length> label-w: 60px;
+    property <length> plot-w: root.width - 2 * Theme.pad - root.gutter;
+    function report() {
+        if root.card.plots.length > 0 && root.plot-w > 0 && abs(root.plot-w / 1px - root.card.max) >= 1 {
+            Actions.graph-width(root.card.card-id, root.plot-w / 1px);
+        }
+    }
+    changed plot-w => { root.report(); }
+    init => { root.report(); }
     VerticalLayout {
         padding: Theme.pad;
         spacing: 4px;
@@ -433,6 +447,55 @@ export component SensorCard inherits Card {
             color: root.main.unavailable ? Theme.text-faint : Theme.text;
             font-size: Theme.font-xl;
             font-weight: 300;
+        }
+        if root.card.plots.length > 0: Rectangle {
+            property <length> w: self.width - root.gutter;
+            property <int> every: max(1, ceil(root.card.x-ticks.length * (root.label-w - 2px) / max(1px, self.w)));
+            height: root.spark-h + 20px;
+            for t in root.spark.y-ticks: Text {
+                x: 0;
+                y: t.pos == 1 ? 0 : root.spark-h - self.height;
+                width: root.gutter - 6px;
+                text: t.label;
+                color: Theme.text-dim;
+                font-size: 11px;
+                horizontal-alignment: right;
+            }
+            Rectangle {
+                x: root.gutter;
+                y: root.spark-h;
+                width: parent.w;
+                height: 1px;
+                background: Theme.text-faint;
+            }
+            for line in root.spark.lines: Path {
+                x: root.gutter;
+                y: 0;
+                width: parent.w;
+                height: root.spark-h;
+                viewbox-x: 0; viewbox-y: 0; viewbox-width: max(1, root.card.max); viewbox-height: root.spark-h / 1px;
+                stroke: Theme.primary;
+                stroke-width: 2px;
+                commands: line.commands != "" ? line.commands : "M 0 0";
+                visible: line.commands != "";
+            }
+            for t[i] in root.card.x-ticks: Rectangle {
+                x: root.gutter + t.pos * parent.w;
+                y: root.spark-h;
+                width: 1px;
+                height: 3px;
+                background: Theme.text-faint;
+            }
+            for t[i] in root.card.x-ticks: Text {
+                x: max(root.gutter - root.label-w / 2, min(parent.width - root.label-w + Theme.pad, root.gutter + t.pos * parent.w - root.label-w / 2));
+                y: root.spark-h + 4px;
+                width: root.label-w;
+                text: t.label;
+                visible: mod(i, parent.every) == 0;
+                color: Theme.text-dim;
+                font-size: 11px;
+                horizontal-alignment: center;
+            }
         }
     }
 }

@@ -796,6 +796,9 @@ impl App {
                 {
                     Some(*hours)
                 }
+                crate::graph::GraphSpec::Sensor { entity, hours } if entity.entity_id == *id => {
+                    Some(*hours)
+                }
                 _ => None,
             })
             .max();
