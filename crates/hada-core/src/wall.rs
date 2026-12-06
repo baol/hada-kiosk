@@ -198,7 +198,7 @@ mod tests {
             .with_attr(
                 "items",
                 json!([
-                    ["l.1", "Paper Boats", "Mina", "Music/x"],
+                    ["l.1", "Paper Boats", "Mina Okafor", "Music/x"],
                     ["p.2", "  émotions", "", null],
                     [null, "no id"],
                     "garbage"
@@ -206,7 +206,7 @@ mod tests {
             );
         let items = items(&st);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].artist.as_deref(), Some("Mina"));
+        assert_eq!(items[0].artist.as_deref(), Some("Mina Okafor"));
         assert_eq!(
             items[0].thumb_url().as_deref(),
             Some("https://is1-ssl.mzstatic.com/image/thumb/Music/x/160x160bb.jpg")

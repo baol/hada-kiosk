@@ -383,20 +383,20 @@ mod tests {
         let mut store = StateStore::new();
         store.keep_attributes(["artist".to_string()]);
         let add: EntitiesEvent = serde_json::from_value(json!({
-            "a": {"sensor.np": {"s": "Song", "a": {"artist": "Mina", "junk": 1}, "lc": 1.0}}
+            "a": {"sensor.np": {"s": "Song", "a": {"artist": "Tessellate", "junk": 1}, "lc": 1.0}}
         }))
         .unwrap();
         store.apply(add);
         let np = store.get("sensor.np").unwrap();
-        assert_eq!(np.attr_str("artist"), Some("Mina"));
+        assert_eq!(np.attr_str("artist"), Some("Tessellate"));
         assert!(!np.attributes.contains_key("junk"));
         let change: EntitiesEvent = serde_json::from_value(json!({
-            "c": {"sensor.np": {"+": {"a": {"artist": "Dalla", "junk": 2}}}}
+            "c": {"sensor.np": {"+": {"a": {"artist": "Quiet Harbour", "junk": 2}}}}
         }))
         .unwrap();
         store.apply(change);
         let np = store.get("sensor.np").unwrap();
-        assert_eq!(np.attr_str("artist"), Some("Dalla"));
+        assert_eq!(np.attr_str("artist"), Some("Quiet Harbour"));
         assert!(!np.attributes.contains_key("junk"));
     }
 
