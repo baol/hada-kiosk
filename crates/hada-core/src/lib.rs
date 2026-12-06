@@ -4,10 +4,13 @@
 //! This crate has no UI dependency so that everything in it can be unit tested.
 
 pub mod actions;
+pub mod area;
 pub mod artwork;
+pub mod chart;
 pub mod dashboard_cache;
 pub mod domain;
 pub mod ha;
+pub mod history;
 pub mod icons;
 pub mod lovelace;
 pub mod map;

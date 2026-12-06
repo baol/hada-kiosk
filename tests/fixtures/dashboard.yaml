@@ -355,4 +355,88 @@ views:
             heading_style: subtitle
           - type: tile
             entity: sensor.tablet_battery
+  - title: Graphs
+    path: graphs
+    icon: mdi:chart-line
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          # Two units: one plot each; the switch and the person as timelines.
+          - type: history-graph
+            title: Last 24 hours
+            hours_to_show: 24
+            entities:
+              - sensor.living_room_temperature
+              - entity: sensor.nas_temperature
+                name: NAS
+              - sensor.nas_cpu_utilization_total
+              - switch.garden_lights
+              - person.alex
+      - type: grid
+        cards:
+          # A sensor card with its small graph of the last day.
+          - type: sensor
+            entity: sensor.nas_temperature
+            name: NAS
+            graph: line
+          - type: sensor
+            entity: sensor.nas_cpu_utilization_total
+            name: NAS CPU
+            graph: line
+            hours_to_show: 12
+          - type: statistics-graph
+            title: Living room, this week
+            entities:
+              - sensor.living_room_temperature
+            days_to_show: 7
+            period: hour
+            stat_types:
+              - mean
+          - type: statistics-graph
+            title: Energy per day
+            entities:
+              - sensor.house_energy
+            days_to_show: 30
+            stat_types: change
+  - title: Climate
+    path: climate
+    icon: mdi:thermostat
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: thermostat
+            entity: climate.living_room
+          - type: light
+            entity: light.living_room
+          - type: light
+            entity: light.kitchen
+            name: Kitchen
+          - type: entity
+            entity: sensor.house_energy
+          - type: entity
+            entity: climate.living_room
+            attribute: current_temperature
+            unit: °C
+            name: Measured
+      - type: grid
+        cards:
+          - type: area
+            area: living_room
+          - type: area
+            area: kitchen
+      - type: grid
+        cards:
+          - type: picture-entity
+            entity: camera.front_door
+          - type: picture-glance
+            title: Living room
+            image: /local/living_room.jpg
+            entities:
+              - light.living_room
+              - switch.floor_lamp
+              - fan.air_purifier
 title: Demo

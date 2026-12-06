@@ -1,0 +1,570 @@
+//! Graphs of history and long-term statistics: axis ticks with readable labels
+//! and the line paths, worked out for the size the graph is drawn at.
+//!
+//! Lines are SVG path commands in a box the size of the plot area in px (y
+//! grows downwards), as the UI draws paths at their own aspect ratio. Ticks carry their position as a
+//! fraction of the axis, so the UI only places them.
+
+use crate::timefmt::{Locale, WallClock};
+
+/// Vertical room one y label needs (font size plus a gap), in logical px.
+pub const Y_LABEL_PITCH: f32 = 26.0;
+/// Width of one character of a tick label, and the gap between two labels.
+pub const CHAR_WIDTH: f32 = 7.0;
+pub const LABEL_GAP: f32 = 16.0;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tick {
+    /// Position along the axis: 0 = left / bottom, 1 = right / top.
+    pub pos: f32,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Axis {
+    pub lo: f64,
+    pub hi: f64,
+    pub ticks: Vec<Tick>,
+}
+
+impl Axis {
+    /// Characters of the longest label.
+    pub fn label_chars(&self) -> usize {
+        self.ticks
+            .iter()
+            .map(|t| t.label.chars().count())
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// A value axis covering `min..=max` with round steps (1, 2 or 5 × 10ⁿ) and at
+/// most `max_ticks` ticks, all labelled with as many decimals as the step needs.
+pub fn value_axis(min: f64, max: f64, max_ticks: usize) -> Axis {
+    let max_ticks = max_ticks.max(2);
+    let (mut min, mut max) = if min.is_finite() && max.is_finite() && min <= max {
+        (min, max)
+    } else {
+        (0.0, 1.0)
+    };
+    if max - min < 1e-9 {
+        // A flat line: centre it in a small range around the value.
+        let pad = if min.abs() > 1e-9 {
+            min.abs() * 0.1
+        } else {
+            1.0
+        };
+        min -= pad;
+        max += pad;
+    }
+    let raw = (max - min) / (max_ticks - 1) as f64;
+    let mut exp = raw.log10().floor() as i32;
+    let mut step;
+    let mut lo;
+    let mut hi;
+    let mut i = 0;
+    loop {
+        let mag = 10f64.powi(exp);
+        step = [1.0, 2.0, 5.0, 10.0][i] * mag;
+        lo = (min / step).floor() * step;
+        hi = (max / step).ceil() * step;
+        if (((hi - lo) / step).round() as usize) < max_ticks {
+            break;
+        }
+        i += 1;
+        if i == 4 {
+            i = 0;
+            exp += 1;
+        }
+    }
+    let decimals = if step >= 1.0 {
+        0
+    } else {
+        (-step.log10().floor()) as usize
+    };
+    let n = ((hi - lo) / step).round() as usize;
+    let ticks = (0..=n)
+        .map(|k| {
+            let v = lo + k as f64 * step;
+            Tick {
+                pos: (k as f64 / n.max(1) as f64) as f32,
+                label: number(v, decimals),
+            }
+        })
+        .collect();
+    Axis { lo, hi, ticks }
+}
+
+/// A compact value axis: two ticks, at exactly the lowest and highest value,
+/// with enough decimals to tell them apart (the sensor card's small graph).
+pub fn tight_axis(min: f64, max: f64) -> Axis {
+    let (mut lo, mut hi) = if min.is_finite() && max.is_finite() && min <= max {
+        (min, max)
+    } else {
+        (0.0, 1.0)
+    };
+    if hi - lo < 1e-9 {
+        let pad = if lo.abs() > 1e-9 {
+            lo.abs() * 0.05
+        } else {
+            0.5
+        };
+        lo -= pad;
+        hi += pad;
+    }
+    let decimals = (-((hi - lo) / 10.0).log10()).ceil().clamp(0.0, 3.0) as usize;
+    Axis {
+        lo,
+        hi,
+        ticks: vec![
+            Tick {
+                pos: 0.0,
+                label: number(lo, decimals),
+            },
+            Tick {
+                pos: 1.0,
+                label: number(hi, decimals),
+            },
+        ],
+    }
+}
+
+/// `v` with `decimals` decimals, never "-0".
+pub fn number(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    if s.trim_start_matches('-')
+        .chars()
+        .all(|c| c == '0' || c == '.')
+    {
+        s.trim_start_matches('-').to_string()
+    } else {
+        s
+    }
+}
+
+/// How many y ticks fit a plot `height` px tall.
+pub fn y_ticks_for(height: f32) -> usize {
+    ((height / Y_LABEL_PITCH).floor() as usize + 1).clamp(2, 8)
+}
+
+/// Tick steps for time axes, in seconds.
+const TIME_STEPS: [i64; 17] = [
+    300,
+    600,
+    900,
+    1800,
+    3600,
+    2 * 3600,
+    3 * 3600,
+    6 * 3600,
+    12 * 3600,
+    86_400,
+    2 * 86_400,
+    7 * 86_400,
+    14 * 86_400,
+    30 * 86_400,
+    91 * 86_400,
+    182 * 86_400,
+    365 * 86_400,
+];
+
+/// A time axis from `start` to `end` (Unix seconds) for a plot `width` px wide.
+/// Ticks sit on round local times (every 3 h, every day at midnight, every
+/// Monday…), as many as fit without their labels touching. Labels are the time
+/// of day ("15:00"), or the date ("5 dic") at midnight and for steps of a day or
+/// more. `offset` gives the UTC offset (seconds) at a time.
+pub fn time_axis(
+    start: f64,
+    end: f64,
+    width: f32,
+    locale: &Locale,
+    offset: &dyn Fn(f64) -> i64,
+) -> Axis {
+    let end = if end > start { end } else { start + 3600.0 };
+    let span = end - start;
+    // Widest label: a time ("00:00") or a short date ("28 nov").
+    let date_chars = 6.0;
+    let slot = date_chars * CHAR_WIDTH + LABEL_GAP;
+    let max_ticks = ((width / slot).floor() as usize).max(2);
+    let step = TIME_STEPS
+        .iter()
+        .copied()
+        .find(|s| span / *s as f64 <= max_ticks as f64)
+        .unwrap_or(*TIME_STEPS.last().unwrap_or(&86_400));
+    let mut ticks = Vec::new();
+    let off0 = offset(start);
+    let local_start = start.floor() as i64 + off0;
+    // First tick: the first multiple of the step (in local time) at or after start.
+    let first_local = if step >= 7 * 86_400 {
+        // Whole days, from a Monday (day 0 of the epoch was a Thursday).
+        let day = local_start.div_euclid(86_400) + i64::from(local_start.rem_euclid(86_400) != 0);
+        let days_step = step / 86_400;
+        let from_monday = (day - 4).rem_euclid(days_step);
+        let day = if from_monday == 0 {
+            day
+        } else {
+            day + days_step - from_monday
+        };
+        day * 86_400
+    } else {
+        local_start.div_euclid(step) * step
+            + if local_start.rem_euclid(step) != 0 {
+                step
+            } else {
+                0
+            }
+    };
+    let mut local = first_local;
+    loop {
+        // Back to Unix time with the offset at that moment (DST changes in range).
+        let guess = (local - off0) as f64;
+        let t = (local - offset(guess)) as f64;
+        if t > end + 1.0 {
+            break;
+        }
+        let wc = WallClock::from_unix(t, offset(t));
+        let midnight = wc.hour == 0 && wc.minute == 0;
+        let label = if step >= 86_400 || midnight {
+            short_date(locale, &wc)
+        } else {
+            wc.time_label()
+        };
+        if t >= start - 1.0 {
+            ticks.push(Tick {
+                pos: ((t - start) / span) as f32,
+                label,
+            });
+        }
+        local += step;
+        if ticks.len() > 64 {
+            break;
+        }
+    }
+    Axis {
+        lo: start,
+        hi: end,
+        ticks,
+    }
+}
+
+/// "5 dic" / "Dec 5"
+pub fn short_date(locale: &Locale, w: &WallClock) -> String {
+    let m = locale.months_short[(w.month.clamp(1, 12) - 1) as usize];
+    if locale.dmy {
+        format!("{} {}", w.day, m)
+    } else {
+        format!("{} {}", m, w.day)
+    }
+}
+
+/// The x axis title: the dates the graph spans ("4 – 5 dic 2026", or one date).
+pub fn time_title(start: f64, end: f64, locale: &Locale, offset: &dyn Fn(f64) -> i64) -> String {
+    let a = WallClock::from_unix(start, offset(start));
+    let b = WallClock::from_unix(end, offset(end));
+    if a.same_day(&b) {
+        locale.long_date(&a)
+    } else {
+        locale.range_label(&a, &b)
+    }
+}
+
+/// SVG path of a series of `(time, value)` points on axes `x` and `y`. A NaN
+/// value is a gap. `step`: hold each value until the next point (states), and
+/// to the end of the axis after the last one; otherwise straight segments.
+/// The path fills a box `size` (width, height) px.
+pub fn line_path(
+    points: &[(f64, f64)],
+    x: &Axis,
+    y: &Axis,
+    step: bool,
+    size: (f64, f64),
+) -> String {
+    let (bw, bh) = size;
+    let sx = |t: f64| ((t - x.lo) / (x.hi - x.lo) * bw).clamp(0.0, bw);
+    let sy = |v: f64| bh - ((v - y.lo) / (y.hi - y.lo) * bh).clamp(0.0, bh);
+    let mut out = String::new();
+    let mut pen = false;
+    let mut last: Option<(f64, f64)> = None;
+    let push = |out: &mut String, cmd: char, px: f64, py: f64| {
+        use std::fmt::Write;
+        let _ = write!(out, "{cmd}{px:.1} {py:.1} ");
+    };
+    for &(t, v) in reduce(points, x).iter() {
+        if !v.is_finite() {
+            if step {
+                if let Some((_, lv)) = last {
+                    push(&mut out, 'L', sx(t), sy(lv));
+                }
+            }
+            pen = false;
+            last = None;
+            continue;
+        }
+        let (px, py) = (sx(t), sy(v));
+        if !pen {
+            push(&mut out, 'M', px, py);
+            pen = true;
+        } else {
+            if step {
+                if let Some((_, lv)) = last {
+                    push(&mut out, 'L', px, sy(lv));
+                }
+            }
+            push(&mut out, 'L', px, py);
+        }
+        last = Some((t, v));
+    }
+    if step {
+        if let Some((_, lv)) = last {
+            push(&mut out, 'L', bw, sy(lv));
+        }
+    }
+    out.trim_end().to_string()
+}
+
+/// At most about 2 points per 1/400 of the axis: long histories keep each
+/// bucket's first, lowest, highest and last value, in time order.
+fn reduce(points: &[(f64, f64)], x: &Axis) -> Vec<(f64, f64)> {
+    const BUCKETS: f64 = 400.0;
+    if points.len() <= 4 * BUCKETS as usize {
+        return points.to_vec();
+    }
+    let width = (x.hi - x.lo) / BUCKETS;
+    let mut out = Vec::new();
+    let mut bucket: Vec<(f64, f64)> = Vec::new();
+    let mut key = f64::NAN;
+    let flush = |bucket: &mut Vec<(f64, f64)>, out: &mut Vec<(f64, f64)>| {
+        if bucket.is_empty() {
+            return;
+        }
+        if bucket.iter().any(|p| !p.1.is_finite()) {
+            out.append(bucket);
+            return;
+        }
+        let first = bucket[0];
+        let last = bucket[bucket.len() - 1];
+        let lo = bucket
+            .iter()
+            .copied()
+            .fold(first, |a, b| if b.1 < a.1 { b } else { a });
+        let hi = bucket
+            .iter()
+            .copied()
+            .fold(first, |a, b| if b.1 > a.1 { b } else { a });
+        let mut picked = vec![first, lo, hi, last];
+        picked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        picked.dedup_by(|a, b| a.0 == b.0);
+        out.extend(picked);
+        bucket.clear();
+    };
+    for &p in points {
+        let k = ((p.0 - x.lo) / width).floor();
+        if k != key {
+            flush(&mut bucket, &mut out);
+            key = k;
+        }
+        bucket.push(p);
+    }
+    flush(&mut bucket, &mut out);
+    out
+}
+
+/// One stretch of a timeline: from `x0` to `x1` (fractions of the axis).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub x0: f32,
+    pub x1: f32,
+    /// Index into the state's colour: see [`state_tone`].
+    pub tone: Tone,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    On,
+    Off,
+    Unavailable,
+    /// Other states, by a stable hash of the state.
+    Other(usize),
+}
+
+/// The colour family of a state on a timeline.
+pub fn state_tone(state: &str) -> Tone {
+    match state {
+        "on" | "open" | "home" | "playing" | "heat" | "cool" | "heat_cool" | "auto"
+        | "unlocked" | "detected" | "active" => Tone::On,
+        "off" | "closed" | "not_home" | "idle" | "standby" | "paused" | "locked" | "clear"
+        | "inactive" => Tone::Off,
+        "unavailable" | "unknown" | "" => Tone::Unavailable,
+        s => Tone::Other(
+            s.bytes()
+                .fold(5381usize, |h, b| h.wrapping_mul(33) ^ b as usize),
+        ),
+    }
+}
+
+/// The stretches of a state history over axis `x`; the last state holds to the end.
+pub fn timeline(states: &[(f64, String)], x: &Axis) -> Vec<Segment> {
+    let span = x.hi - x.lo;
+    let frac = |t: f64| (((t - x.lo) / span).clamp(0.0, 1.0)) as f32;
+    let mut out: Vec<Segment> = Vec::new();
+    for (i, (t, s)) in states.iter().enumerate() {
+        let next = states.get(i + 1).map_or(x.hi, |n| n.0);
+        let (x0, x1) = (frac(*t), frac(next));
+        if x1 <= x0 {
+            continue;
+        }
+        match out.last_mut() {
+            Some(prev) if prev.state == *s && (prev.x1 - x0).abs() < 1e-6 => prev.x1 = x1,
+            _ => out.push(Segment {
+                x0,
+                x1,
+                tone: state_tone(s),
+                state: s.clone(),
+            }),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::timefmt::Locale;
+
+    fn labels(a: &Axis) -> Vec<&str> {
+        a.ticks.iter().map(|t| t.label.as_str()).collect()
+    }
+
+    #[test]
+    fn value_axis_has_round_steps() {
+        let a = value_axis(3.2, 47.9, 5);
+        // Steps of 10 would need 6 ticks: steps of 20.
+        assert_eq!((a.lo, a.hi), (0.0, 60.0));
+        assert_eq!(labels(&a), ["0", "20", "40", "60"]);
+        let a = value_axis(20.1, 21.4, 5);
+        assert_eq!(labels(&a), ["20.0", "20.5", "21.0", "21.5"]);
+        let a = value_axis(0.0, 2400.0, 6);
+        assert_eq!(labels(&a), ["0", "500", "1000", "1500", "2000", "2500"]);
+        // Never more ticks than asked for, whatever the range.
+        for (lo, hi, n) in [
+            (0.0, 7.3, 3),
+            (-12.0, 55.0, 4),
+            (0.001, 0.0093, 5),
+            (5.0, 5.0, 4),
+        ] {
+            let a = value_axis(lo, hi, n);
+            assert!(a.ticks.len() <= n, "{lo}..{hi}: {:?}", labels(&a));
+            assert!(a.lo <= lo && a.hi >= hi);
+            assert_eq!(a.ticks.first().unwrap().pos, 0.0);
+            assert_eq!(a.ticks.last().unwrap().pos, 1.0);
+        }
+        // A flat line still gets an axis, with the value inside it.
+        let a = value_axis(21.0, 21.0, 5);
+        assert!(a.lo < 21.0 && a.hi > 21.0);
+        assert_eq!(number(-0.0001, 1), "0.0");
+    }
+
+    #[test]
+    fn tight_axis_labels_its_ends() {
+        let a = tight_axis(19.04, 21.47);
+        assert_eq!(labels(&a), ["19.0", "21.5"]);
+        let a = tight_axis(120.0, 2400.0);
+        assert_eq!(labels(&a), ["120", "2400"]);
+        let a = tight_axis(5.0, 5.0);
+        assert!(a.lo < 5.0 && a.hi > 5.0);
+    }
+
+    #[test]
+    fn y_tick_count_follows_the_height() {
+        assert_eq!(y_ticks_for(120.0), 5);
+        assert_eq!(y_ticks_for(30.0), 2);
+    }
+
+    #[test]
+    fn time_axis_ticks_fit_the_width() {
+        let it = Locale::for_language("it");
+        let utc = |_: f64| 0;
+        // 2026-12-04 12:40 UTC to 2026-12-05 12:40 UTC (24 h).
+        let start = 1_796_386_800.0 + 20.0 * 60.0;
+        let end = start + 86_400.0;
+        let a = time_axis(start, end, 400.0, it, &utc);
+        // 400 px fit 6 labels: every 6 h, on round hours, midnight as a date.
+        assert_eq!(labels(&a), ["18:00", "5 dic", "06:00", "12:00"]);
+        let a = time_axis(start, end, 900.0, it, &utc);
+        assert_eq!(a.ticks[0].label, "14:00");
+        // Labels never touch: neighbours are at least a label's width apart.
+        for w in [250.0f32, 400.0, 640.0, 900.0, 1200.0] {
+            for span in [
+                3600.0,
+                6.0 * 3600.0,
+                86_400.0,
+                7.0 * 86_400.0,
+                30.0 * 86_400.0,
+                365.0 * 86_400.0,
+            ] {
+                let a = time_axis(start, start + span, w, it, &utc);
+                assert!(
+                    a.ticks.len() >= 2 || span < 7200.0,
+                    "{w} {span}: {:?}",
+                    labels(&a)
+                );
+                for p in a.ticks.windows(2) {
+                    let gap = (p[1].pos - p[0].pos) * w;
+                    let need = p[0].label.chars().count().max(p[1].label.chars().count()) as f32
+                        * CHAR_WIDTH;
+                    assert!(gap >= need, "{w} {span}: {:?}", labels(&a));
+                }
+            }
+        }
+        // A week: one tick a day, at midnight.
+        let a = time_axis(start, start + 7.0 * 86_400.0, 500.0, it, &utc);
+        assert_eq!(a.ticks[0].label, "5 dic");
+        assert_eq!(a.ticks.len(), 7);
+        // Local time: 1 h east of UTC, ticks still on round local hours.
+        let a = time_axis(start, end, 400.0, it, &|_| 3600);
+        assert_eq!(a.ticks[0].label, "18:00");
+        assert_eq!(time_title(start, end, it, &utc), "4 – 5 dic 2026");
+        assert_eq!(
+            time_title(start, start + 3600.0, it, &utc),
+            "4 dicembre 2026"
+        );
+    }
+
+    #[test]
+    fn paths_and_timelines() {
+        let x = Axis {
+            lo: 0.0,
+            hi: 100.0,
+            ticks: vec![],
+        };
+        let y = value_axis(0.0, 10.0, 3);
+        let pts = [(0.0, 0.0), (50.0, 10.0), (75.0, f64::NAN), (80.0, 5.0)];
+        assert_eq!(
+            line_path(&pts, &x, &y, false, (1000.0, 1000.0)),
+            "M0.0 1000.0 L500.0 0.0 M800.0 500.0"
+        );
+        assert_eq!(
+            line_path(&pts, &x, &y, true, (1000.0, 1000.0)),
+            "M0.0 1000.0 L500.0 1000.0 L500.0 0.0 L750.0 0.0 M800.0 500.0 L1000.0 500.0"
+        );
+        let states = vec![
+            (-10.0, "off".to_string()),
+            (25.0, "on".to_string()),
+            (50.0, "on".to_string()),
+            (90.0, "unavailable".to_string()),
+        ];
+        let t = timeline(&states, &x);
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[0].x0, t[0].x1, t[0].tone), (0.0, 0.25, Tone::Off));
+        assert_eq!((t[1].x0, t[1].x1, t[1].tone), (0.25, 0.9, Tone::On));
+        assert_eq!(t[2].tone, Tone::Unavailable);
+        // Long histories are thinned but keep their extremes.
+        let many: Vec<(f64, f64)> = (0..10_000)
+            .map(|i| (i as f64 / 100.0, if i == 5000 { 99.0 } else { 1.0 }))
+            .collect();
+        let r = reduce(&many, &x);
+        assert!(r.len() < 2000);
+        assert!(r.iter().any(|p| p.1 == 99.0));
+    }
+}

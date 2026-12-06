@@ -45,6 +45,9 @@ const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const AUTH_FAIL_BACKOFF: Duration = Duration::from_secs(60);
 const CALENDAR_REFRESH: Duration = Duration::from_secs(15 * 60);
+/// History and statistics graphs are fetched again this often (the app adds
+/// live states to history graphs in between).
+const GRAPH_REFRESH: Duration = Duration::from_secs(30 * 60);
 /// Cover-wall thumbnails downloading at the same time.
 const COVER_DOWNLOADS: usize = 4;
 
@@ -98,6 +101,18 @@ pub enum HaEvent {
     Calendar {
         entity_id: String,
         events: Vec<CalendarEvent>,
+    },
+    /// The areas shown by area cards, with their entities (sent before the states).
+    Areas(Vec<crate::area::Area>),
+    /// State history of the history graphs' entities (replaces what came before).
+    History {
+        series: HashMap<String, crate::history::StateHistory>,
+    },
+    /// Long-term statistics for the statistics graphs over `days` by `period`.
+    Statistics {
+        days: u32,
+        period: String,
+        series: HashMap<String, Vec<crate::history::StatPoint>>,
     },
     /// Forecast of one weather entity (`weather/subscribe_forecast`), pushed on every update.
     Forecast {
@@ -481,7 +496,7 @@ where
                 .ok_or_else(|| SessionError::Dashboard("no dashboard".into()))?
         }
     };
-    let ids: Vec<String> = dashboard
+    let mut ids: Vec<String> = dashboard
         .entity_ids()
         .iter()
         .map(|s| s.to_string())
@@ -491,6 +506,18 @@ where
         .iter()
         .map(|(k, v)| (k.to_string(), *v))
         .collect();
+    let history_ids: Vec<String> = dashboard
+        .history_entities()
+        .keys()
+        .map(|k| k.to_string())
+        .collect();
+    let history_hours = dashboard
+        .history_entities()
+        .values()
+        .copied()
+        .max()
+        .unwrap_or(24);
+    let statistics = dashboard.statistics_requests();
     let weather: Vec<(String, Option<ForecastType>)> = dashboard
         .weather_entities()
         .iter()
@@ -527,6 +554,50 @@ where
         Err(e) => tracing::warn!("frontend/get_translations failed: {e}"),
     }
 
+    // --- areas (best effort): their entities join the subscription ---------
+    let area_ids = dashboard.area_ids();
+    if !area_ids.is_empty() {
+        let mut parts = Vec::new();
+        for kind in [
+            "config/area_registry/list",
+            "config/device_registry/list",
+            "config/entity_registry/list_for_display",
+        ] {
+            match conn.request(kind, Value::Null).await {
+                Ok(v) => parts.push(decode::<Value>(v.as_deref()).unwrap_or(Value::Null)),
+                Err(e) => {
+                    tracing::warn!("{kind} failed: {e}");
+                    break;
+                }
+            }
+        }
+        if let [areas, devices, entities] = parts.as_slice() {
+            let all = crate::area::resolve(areas, devices, entities);
+            let known: Vec<&str> = all.iter().map(|a| a.id.as_str()).collect();
+            if area_ids.iter().any(|id| !known.contains(&id.as_str())) {
+                tracing::warn!("areas in Home Assistant: {}", known.join(", "));
+            }
+            let areas: Vec<crate::area::Area> = all
+                .into_iter()
+                .filter(|a| area_ids.contains(&a.id))
+                .collect();
+            for id in &area_ids {
+                match areas.iter().find(|a| &a.id == id) {
+                    Some(a) => tracing::info!("area {id}: {} entities", a.entities.len()),
+                    None => tracing::warn!("area {id} not found"),
+                }
+            }
+            for a in &areas {
+                for e in &a.entities {
+                    if !ids.contains(e) {
+                        ids.push(e.clone());
+                    }
+                }
+            }
+            emit(HaEvent::Areas(areas));
+        }
+    }
+
     // --- subscribe ----------------------------------------------------------
     let sub_id = conn.next_id;
     conn.request("subscribe_entities", json!({ "entity_ids": ids }))
@@ -560,6 +631,10 @@ where
     let mut pending_calendars: HashMap<u64, String> = HashMap::new();
     let mut calendar_tick = interval(CALENDAR_REFRESH);
     calendar_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut pending_history: Option<u64> = None;
+    let mut pending_statistics: HashMap<u64, (u32, String)> = HashMap::new();
+    let mut graph_tick = interval(GRAPH_REFRESH);
+    graph_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Artwork downloads run beside the websocket and report back here.
     let (art_tx, mut art_rx) = mpsc::unbounded_channel::<HaEvent>();
     // Cover walls ask for many covers while scrolling: a few downloads at a time.
@@ -625,6 +700,25 @@ where
                                 forecast_pending.insert(id, (entity_id, next, rest));
                             } else {
                                 tracing::warn!("{entity_id}: no forecast available: {:?}", msg.error);
+                            }
+                        } else if msg.id.is_some() && msg.id == pending_history {
+                            pending_history = None;
+                            if msg.success.unwrap_or(false) {
+                                match decode::<Value>(msg.result.as_deref()) {
+                                    Ok(v) => emit(HaEvent::History { series: crate::history::parse_history(&v) }),
+                                    Err(e) => tracing::warn!("cannot parse the history: {e}"),
+                                }
+                            } else {
+                                tracing::warn!("history/history_during_period failed: {:?}", msg.error);
+                            }
+                        } else if let Some((days, period)) = msg.id.and_then(|id| pending_statistics.remove(&id)) {
+                            if msg.success.unwrap_or(false) {
+                                match decode::<Value>(msg.result.as_deref()) {
+                                    Ok(v) => emit(HaEvent::Statistics { days, period, series: crate::history::parse_statistics(&v) }),
+                                    Err(e) => tracing::warn!("cannot parse statistics: {e}"),
+                                }
+                            } else {
+                                tracing::warn!("recorder/statistics_during_period failed: {:?}", msg.error);
                             }
                         } else if let Some(entity_id) = msg.id.and_then(|id| pending_calendars.remove(&id)) {
                             handle_calendar_result(entity_id, &msg, emit);
@@ -713,6 +807,20 @@ where
                     return Err(SessionError::Protocol("ping timeout".into()));
                 }
                 awaiting_pong = Some(conn.send("ping", Value::Null).await?);
+            }
+            // Fires immediately on the first tick, then every GRAPH_REFRESH.
+            _ = graph_tick.tick() => {
+                let now = crate::timefmt::now_unix();
+                if !history_ids.is_empty() && pending_history.is_none() {
+                    let fields = crate::history::history_request(&history_ids, history_hours, now);
+                    pending_history = Some(conn.send("history/history_during_period", fields).await?);
+                }
+                for r in &statistics {
+                    let ids: Vec<String> = r.ids.iter().map(|i| i.to_string()).collect();
+                    let fields = crate::history::statistics_request(&ids, r.days, &r.period, now);
+                    let id = conn.send("recorder/statistics_during_period", fields).await?;
+                    pending_statistics.insert(id, (r.days, r.period.clone()));
+                }
             }
             // Fires immediately on the first tick, then every CALENDAR_REFRESH.
             _ = calendar_tick.tick() => {

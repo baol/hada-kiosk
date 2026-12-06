@@ -265,12 +265,115 @@ pub fn card(c: &CardConfig) -> CardNode {
         }
         "sensor" => {
             let id = c.entity.clone().unwrap_or_default();
+            let graph_hours = (c.graph.as_deref() == Some("line"))
+                .then(|| c.hours_to_show.unwrap_or(24).clamp(1, 24 * 31));
             (
                 CardKind::Sensor {
                     entity: entity_ref(&id, &c.name, &c.icon),
                     unit: c.unit.clone(),
+                    attribute: None,
+                    graph_hours,
+                },
+                // Room for the graph under the value.
+                grid_opts(c, 6, Some(if graph_hours.is_some() { 3 } else { 2 })),
+            )
+        }
+        "area" => (
+            CardKind::Area {
+                area: c
+                    .extra
+                    .get("area")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+            },
+            grid_opts(c, SECTION_COLUMNS, None),
+        ),
+        "history-graph" => (
+            CardKind::History {
+                entities: card_entities(c),
+                hours: c.hours_to_show.unwrap_or(24).clamp(1, 24 * 31),
+            },
+            grid_opts(c, SECTION_COLUMNS, None),
+        ),
+        "statistics-graph" => {
+            let days = c
+                .extra
+                .get("days_to_show")
+                .and_then(|v| v.as_f64())
+                .map_or(30, |d| d.clamp(1.0, 3650.0) as u32);
+            let period = c
+                .extra
+                .get("period")
+                .and_then(|v| v.as_str())
+                .filter(|p| matches!(*p, "5minute" | "hour" | "day" | "week" | "month"))
+                .map(str::to_string)
+                // HA's default: hourly up to a few days, daily beyond.
+                .unwrap_or_else(|| if days <= 3 { "hour" } else { "day" }.into());
+            // The first of `stat_types` (HA draws several; one line per entity here).
+            let stat = match c.extra.get("stat_types") {
+                Some(serde_json::Value::Array(a)) => a.first().and_then(|v| v.as_str()),
+                Some(serde_json::Value::String(s)) => Some(s.as_str()),
+                _ => None,
+            }
+            .filter(|s| matches!(*s, "mean" | "min" | "max" | "state" | "sum" | "change"))
+            .unwrap_or("mean")
+            .to_string();
+            (
+                CardKind::Statistics {
+                    entities: card_entities(c),
+                    days,
+                    period,
+                    stat,
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
+        // The entity card: name, icon and the state (or an attribute) in large type.
+        "entity" => {
+            let id = c.entity.clone().unwrap_or_default();
+            (
+                CardKind::Sensor {
+                    entity: entity_ref(&id, &c.name, &c.icon),
+                    unit: c.unit.clone(),
+                    attribute: c
+                        .extra
+                        .get("attribute")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    graph_hours: None,
                 },
                 grid_opts(c, 6, Some(2)),
+            )
+        }
+        // The light and thermostat cards: a tall tile with the main control
+        // (brightness, target temperature) and any features configured.
+        "light" | "thermostat" => {
+            let id = c.entity.clone().unwrap_or_default();
+            let main = if c.card_type == "light" {
+                Feature::LightBrightness
+            } else {
+                Feature::TargetTemperature
+            };
+            let mut features = vec![main.clone()];
+            features.extend(
+                c.features
+                    .iter()
+                    .map(feature)
+                    .filter(|f| !matches!(f, Feature::Unknown(_)) && *f != main),
+            );
+            let rows = 2 + features.len() as u32;
+            let mut grid = grid_opts(c, 6, Some(rows));
+            grid.rows = grid.rows.map(|r| r.max(rows));
+            (
+                CardKind::Tile {
+                    entity: entity_ref(&id, &c.name, &c.icon),
+                    features,
+                    hide_state: false,
+                    vertical: true,
+                    tap_toggles: c.card_type == "light",
+                },
+                grid,
             )
         }
         "gauge" => {
@@ -450,6 +553,56 @@ pub fn card(c: &CardConfig) -> CardNode {
                         .as_ref()
                         .and_then(action)
                         .filter(|a| !matches!(a, ActionSpec::MoreInfo)),
+                    overlay: PictureOverlay::None,
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
+        // An entity's picture (a camera, an image or a person) or a fixed image,
+        // with the entity's name and state over it.
+        "picture-entity" | "picture-glance" => {
+            let text = |k: &str| {
+                c.extra
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+            };
+            let entity = c
+                .entity
+                .as_deref()
+                .map(|id| entity_ref(id, &c.name, &c.icon));
+            let image = text("image");
+            // The picture: `camera_image`, else (without `image`) the entity's own.
+            let image_entity = text("camera_image")
+                .or_else(|| text("image_entity"))
+                .map(|id| EntityRef::new(&id))
+                .or_else(|| image.is_none().then(|| entity.clone()).flatten());
+            let overlay = if c.card_type == "picture-entity" {
+                match &entity {
+                    Some(e) => PictureOverlay::Entity {
+                        entity: e.clone(),
+                        name: c.show_name.unwrap_or(true),
+                        state: c.show_state.unwrap_or(true),
+                    },
+                    None => PictureOverlay::None,
+                }
+            } else {
+                PictureOverlay::Glance {
+                    entities: card_entities(c),
+                }
+            };
+            (
+                CardKind::Picture {
+                    image: if image_entity.is_some() { None } else { image },
+                    entity: image_entity,
+                    target: entity,
+                    action: c
+                        .tap_action
+                        .as_ref()
+                        .and_then(action)
+                        .filter(|a| !matches!(a, ActionSpec::MoreInfo)),
+                    overlay,
                 },
                 grid_opts(c, SECTION_COLUMNS, None),
             )
@@ -720,7 +873,7 @@ mod tests {
     #[test]
     fn views_and_layouts() {
         let d = dash();
-        assert_eq!(d.views.len(), 6);
+        assert_eq!(d.views.len(), 8);
         assert_eq!(d.views[0].title, "Home");
         assert_eq!(d.views[0].path, "0");
         assert!(matches!(d.views[0].layout, Layout::Masonry(_)));
@@ -1064,6 +1217,147 @@ views:
     }
 
     #[test]
+    fn more_cards() {
+        let yaml = r#"
+views:
+  - cards:
+      - type: entity
+        entity: climate.lounge
+        attribute: current_temperature
+        unit: °C
+      - type: light
+        entity: light.hall
+      - type: thermostat
+        entity: climate.lounge
+      - type: history-graph
+        hours_to_show: 2000
+        entities: [sensor.a, sensor.b]
+      - type: statistics-graph
+        entities: [sensor.a]
+        days_to_show: 2
+        stat_types: [max, mean]
+      - type: statistics-graph
+        entities: [sensor.e]
+        period: week
+      - type: picture-entity
+        entity: camera.door
+        show_state: false
+      - type: picture-glance
+        title: Hall
+        image: /local/hall.jpg
+        entities: [light.hall]
+      - type: area
+        area: kitchen
+      - type: sensor
+        entity: sensor.c
+        graph: line
+        hours_to_show: 6
+      - type: sensor
+        entity: sensor.d
+        graph: none
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        assert!(matches!(
+            &cards[0].kind,
+            CardKind::Sensor { attribute: Some(a), unit: Some(u), .. }
+                if a == "current_temperature" && u == "°C"
+        ));
+        match &cards[1].kind {
+            CardKind::Tile {
+                features,
+                vertical,
+                tap_toggles,
+                ..
+            } => {
+                assert_eq!(features[0], Feature::LightBrightness);
+                assert!(*vertical && *tap_toggles);
+            }
+            k => panic!("{k:?}"),
+        }
+        match &cards[2].kind {
+            CardKind::Tile {
+                features,
+                tap_toggles,
+                ..
+            } => {
+                assert_eq!(features[0], Feature::TargetTemperature);
+                assert!(!*tap_toggles);
+            }
+            k => panic!("{k:?}"),
+        }
+        // Hours are capped at a month.
+        assert!(
+            matches!(&cards[3].kind, CardKind::History { entities, hours: 744 } if entities.len() == 2)
+        );
+        assert!(matches!(
+            &cards[4].kind,
+            CardKind::Statistics { days: 2, period, stat, .. } if period == "hour" && stat == "max"
+        ));
+        assert!(matches!(
+            &cards[5].kind,
+            CardKind::Statistics { days: 30, period, stat, .. } if period == "week" && stat == "mean"
+        ));
+        match &cards[6].kind {
+            CardKind::Picture {
+                image: None,
+                entity: Some(e),
+                overlay:
+                    PictureOverlay::Entity {
+                        name: true,
+                        state: false,
+                        ..
+                    },
+                ..
+            } => assert_eq!(&*e.entity_id, "camera.door"),
+            k => panic!("{k:?}"),
+        }
+        assert!(matches!(
+            &cards[7].kind,
+            CardKind::Picture { image: Some(i), entity: None, overlay: PictureOverlay::Glance { entities }, .. }
+                if i == "/local/hall.jpg" && entities.len() == 1
+        ));
+        assert_eq!(
+            cards[8].kind,
+            CardKind::Area {
+                area: "kitchen".into()
+            }
+        );
+        assert_eq!(d.area_ids(), ["kitchen"]);
+        assert!(matches!(
+            &cards[9].kind,
+            CardKind::Sensor {
+                graph_hours: Some(6),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &cards[10].kind,
+            CardKind::Sensor {
+                graph_hours: None,
+                ..
+            }
+        ));
+        assert_eq!(d.history_entities().get("sensor.c"), Some(&6));
+        assert!(!d.history_entities().contains_key("sensor.d"));
+        assert_eq!(d.history_entities().get("sensor.b"), Some(&744));
+        let reqs = d.statistics_requests();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs[0].ids.len(), 1);
+        for id in [
+            "camera.door",
+            "light.hall",
+            "sensor.a",
+            "sensor.e",
+            "climate.lounge",
+        ] {
+            assert!(d.entity_ids().contains(id), "{id}");
+        }
+    }
+
+    #[test]
     fn picture_card() {
         let yaml = r#"
 views:
@@ -1091,6 +1385,7 @@ views:
                 entity: Some(EntityRef::new("image.apple_music_artwork")),
                 target: None,
                 action: None,
+                overlay: PictureOverlay::None,
             }
         );
         assert_eq!(
@@ -1100,6 +1395,7 @@ views:
                 entity: None,
                 target: Some(EntityRef::new("light.hall")),
                 action: Some(ActionSpec::Toggle),
+                overlay: PictureOverlay::None,
             }
         );
         // more-info has no dialog here: no action.
@@ -1212,7 +1508,7 @@ views:
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 71, "{ids:?}");
+        assert_eq!(ids.len(), 76, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

@@ -1,0 +1,359 @@
+//! History and statistics graph cards: series from the fetched history (plus
+//! live states) or long-term statistics, drawn with `hada_core::chart`.
+
+use crate::build_ui::{display_name, CardSlot};
+use crate::{GraphLine, GraphPlot, GraphSegment, GraphTick, GraphTimeline, LeafCard};
+use hada_core::chart::{self, Axis, Tone};
+use hada_core::domain;
+use hada_core::history::{StatPoint, StateHistory};
+use hada_core::model::EntityRef;
+use hada_core::state::{EntityState, StateStore};
+use hada_core::timefmt::{self, Locale};
+use hada_core::translations::Translations;
+use slint::{Color, ModelRc, VecModel};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Height of a plot (logical px), as in `GraphCard`.
+pub const PLOT_HEIGHT: f32 = 120.0;
+/// Height of a sensor card's small graph, as in `SensorCard`.
+pub const SPARK_HEIGHT: f32 = 40.0;
+/// Horizontal padding of a card (both sides).
+const CARD_PADDING: f32 = 24.0;
+
+/// Home Assistant's chart colours.
+const PALETTE: [u32; 12] = [
+    0x44739e, 0x984ea3, 0x00d2d5, 0xff7f00, 0xaf8d00, 0x7f80cd, 0xb3e900, 0xc42e60, 0xa65628,
+    0xf781bf, 0x8dd3c7, 0xbebada,
+];
+
+#[derive(Clone)]
+pub enum GraphSpec {
+    History {
+        entities: Vec<EntityRef>,
+        hours: u32,
+    },
+    Statistics {
+        entities: Vec<EntityRef>,
+        days: u32,
+        period: String,
+        stat: String,
+    },
+    /// A sensor card's `graph: line`: one entity, compact, no timelines.
+    Sensor { entity: EntityRef, hours: u32 },
+}
+
+impl GraphSpec {
+    pub fn entities(&self) -> &[EntityRef] {
+        match self {
+            GraphSpec::History { entities, .. } | GraphSpec::Statistics { entities, .. } => {
+                entities
+            }
+            GraphSpec::Sensor { entity, .. } => std::slice::from_ref(entity),
+        }
+    }
+}
+
+/// A graph card in the UI.
+#[derive(Clone)]
+pub struct GraphRef {
+    pub slot: CardSlot,
+    pub spec: GraphSpec,
+    pub card_id: usize,
+    /// Card width it was built for (logical px).
+    pub width: f32,
+    /// Plot width as the card reported it, once drawn.
+    pub plot_width: Option<f32>,
+}
+
+/// Fetched data: history per entity, statistics per (days, period) and statistic id.
+pub type StatisticsStore = HashMap<(u32, String), HashMap<String, Vec<StatPoint>>>;
+
+pub struct Sources<'a> {
+    pub store: &'a StateStore,
+    pub history: &'a HashMap<Arc<str>, StateHistory>,
+    pub statistics: &'a StatisticsStore,
+    pub translations: Option<&'a Translations>,
+    pub locale: &'static Locale,
+    pub now: f64,
+}
+
+struct Numeric {
+    name: String,
+    unit: Option<String>,
+    points: Vec<(f64, f64)>,
+    value: String,
+}
+
+fn color(rgb: u32) -> Color {
+    Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
+fn tone_color(t: Tone) -> Color {
+    match t {
+        Tone::On => color(0x2d9cdb),
+        Tone::Off => color(0x4a5160),
+        Tone::Unavailable => Color::from_argb_u8(0x80, 0x5f, 0x66, 0x75),
+        Tone::Other(h) => color(PALETTE[h % PALETTE.len()]),
+    }
+}
+
+fn ticks(a: &Axis) -> ModelRc<GraphTick> {
+    ModelRc::new(VecModel::from(
+        a.ticks
+            .iter()
+            .map(|t| GraphTick {
+                pos: t.pos,
+                label: t.label.as_str().into(),
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+fn is_missing(s: &str) -> bool {
+    matches!(s, "unavailable" | "unknown" | "")
+}
+
+/// Rewrite a graph card's plots, timelines and axes.
+pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
+    let now = src.now;
+    let compact = matches!(g.spec, GraphSpec::Sensor { .. });
+    let (start, history) = match &g.spec {
+        GraphSpec::History { hours, .. } | GraphSpec::Sensor { hours, .. } => {
+            (now - f64::from(*hours) * 3600.0, true)
+        }
+        GraphSpec::Statistics { days, .. } => (now - f64::from(*days) * 86_400.0, false),
+    };
+    let mut numeric: Vec<Numeric> = Vec::new();
+    let mut timelines: Vec<GraphTimeline> = Vec::new();
+    let mut lines_states: Vec<(String, Vec<(f64, String)>)> = Vec::new();
+
+    for e in g.spec.entities() {
+        let st = src.store.get(&e.entity_id);
+        let name = display_name(e, st);
+        let unit = st.and_then(|s| s.unit()).map(str::to_string);
+        match &g.spec {
+            GraphSpec::History { .. } | GraphSpec::Sensor { .. } => {
+                // Until the history arrives: the current state since it changed.
+                let states: StateHistory = match src.history.get(&e.entity_id) {
+                    Some(h) => h.clone(),
+                    None => st
+                        .map(|s| vec![(s.last_changed.max(start), s.state.clone())])
+                        .unwrap_or_default(),
+                };
+                if states.is_empty() {
+                    continue;
+                }
+                let parses = |s: &str| s.trim().parse::<f64>().is_ok();
+                let any_number = states.iter().any(|(_, s)| parses(s));
+                let all_numbers = states.iter().all(|(_, s)| is_missing(s) || parses(s));
+                if any_number && (unit.is_some() || all_numbers) {
+                    let points = states
+                        .iter()
+                        .map(|(t, s)| (*t, s.trim().parse::<f64>().unwrap_or(f64::NAN)))
+                        .collect();
+                    let value = st
+                        .map(|s| domain::format_state_tr(&e.entity_id, s, now, src.translations))
+                        .unwrap_or_default();
+                    numeric.push(Numeric {
+                        name,
+                        unit,
+                        points,
+                        value,
+                    });
+                } else {
+                    // States as Home Assistant words them (device class from the current state).
+                    let labelled = states
+                        .into_iter()
+                        .map(|(t, s)| {
+                            let mut probe = EntityState::new(s.as_str());
+                            if let Some(cur) = st {
+                                probe.attributes = cur.attributes.clone();
+                            }
+                            let word = domain::state_word(&e.entity_id, &probe, src.translations);
+                            (t, format!("{s}\u{1}{word}"))
+                        })
+                        .collect();
+                    lines_states.push((name, labelled));
+                }
+            }
+            GraphSpec::Statistics {
+                days, period, stat, ..
+            } => {
+                let points: Vec<(f64, f64)> = src
+                    .statistics
+                    .get(&(*days, period.clone()))
+                    .and_then(|m| m.get(&*e.entity_id))
+                    .map(|ps| {
+                        ps.iter()
+                            .map(|p| (p.start, p.get(stat).unwrap_or(f64::NAN)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if points.is_empty() {
+                    continue;
+                }
+                let value = points
+                    .iter()
+                    .rev()
+                    .find(|p| p.1.is_finite())
+                    .map(|p| {
+                        let n = domain::format_number(&format!("{:.2}", p.1));
+                        match &unit {
+                            Some(u) => format!("{n} {u}"),
+                            None => n,
+                        }
+                    })
+                    .unwrap_or_default();
+                numeric.push(Numeric {
+                    name,
+                    unit,
+                    points,
+                    value,
+                });
+            }
+        }
+    }
+
+    // One plot per unit, in the order the units first appear.
+    let mut groups: Vec<(Option<String>, Vec<usize>)> = Vec::new();
+    for (i, n) in numeric.iter().enumerate() {
+        match groups.iter_mut().find(|(u, _)| *u == n.unit) {
+            Some((_, v)) => v.push(i),
+            None => groups.push((n.unit.clone(), vec![i])),
+        }
+    }
+    let y_axes: Vec<Axis> = groups
+        .iter()
+        .map(|(_, members)| {
+            let (lo, hi) = members
+                .iter()
+                .flat_map(|&i| numeric[i].points.iter().map(|p| p.1))
+                .filter(|v| v.is_finite())
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(v), hi.max(v))
+                });
+            if compact {
+                // Lowest and highest value, with the unit (the card has no axis title).
+                let mut a = chart::tight_axis(lo, hi);
+                if let Some(u) = &numeric[members[0]].unit {
+                    for t in &mut a.ticks {
+                        t.label = format!("{} {u}", t.label);
+                    }
+                }
+                a
+            } else {
+                chart::value_axis(lo, hi, chart::y_ticks_for(PLOT_HEIGHT))
+            }
+        })
+        .collect();
+    // The y labels' column: as wide as the widest label of any plot, so plots
+    // and timelines line up.
+    let chars = y_axes.iter().map(Axis::label_chars).max().unwrap_or(0);
+    let gutter = if chars > 0 {
+        chars as f32 * chart::CHAR_WIDTH + 10.0
+    } else {
+        0.0
+    };
+    let plot_width = g
+        .plot_width
+        .unwrap_or(g.width - CARD_PADDING - gutter)
+        .max(60.0)
+        .round();
+    let plot_height = if compact { SPARK_HEIGHT } else { PLOT_HEIGHT };
+    let size = (f64::from(plot_width), f64::from(plot_height));
+    let offset = |t: f64| timefmt::local_offset(t);
+    let x = chart::time_axis(start, now, plot_width, src.locale, &offset);
+
+    let mut plots = Vec::new();
+    let mut color_index = 0;
+    for ((unit, members), y) in groups.iter().zip(&y_axes) {
+        let lines: Vec<GraphLine> = members
+            .iter()
+            .map(|&i| {
+                let n = &numeric[i];
+                let c = color(PALETTE[color_index % PALETTE.len()]);
+                color_index += 1;
+                GraphLine {
+                    commands: chart::line_path(&n.points, &x, y, history, size).into(),
+                    color: c,
+                    name: n.name.as_str().into(),
+                    value: n.value.as_str().into(),
+                }
+            })
+            .collect();
+        // Without a unit the axis is named after what it shows.
+        let title = unit
+            .clone()
+            .unwrap_or_else(|| numeric[members[0]].name.clone());
+        plots.push(GraphPlot {
+            y_title: title.into(),
+            y_ticks: ticks(y),
+            lines: ModelRc::new(VecModel::from(lines)),
+        });
+    }
+    if compact {
+        lines_states.clear();
+    }
+    for (name, states) in lines_states {
+        let raw: Vec<(f64, String)> = states
+            .iter()
+            .map(|(t, s)| (*t, s.split('\u{1}').next().unwrap_or("").to_string()))
+            .collect();
+        let words: HashMap<&str, &str> = states
+            .iter()
+            .filter_map(|(_, s)| s.split_once('\u{1}'))
+            .collect();
+        let segments: Vec<GraphSegment> = chart::timeline(&raw, &x)
+            .into_iter()
+            .map(|s| GraphSegment {
+                x0: s.x0,
+                x1: s.x1,
+                color: tone_color(s.tone),
+                label: words.get(s.state.as_str()).copied().unwrap_or("").into(),
+            })
+            .collect();
+        timelines.push(GraphTimeline {
+            name: name.into(),
+            segments: ModelRc::new(VecModel::from(segments)),
+        });
+    }
+
+    let empty = plots.is_empty() && timelines.is_empty();
+    leaf.min = gutter;
+    leaf.max = plot_width;
+    leaf.x_ticks = if empty { ModelRc::default() } else { ticks(&x) };
+    if compact {
+        // The value above says what it is; no title, no "loading" text.
+        leaf.plots = ModelRc::new(VecModel::from(plots));
+        leaf.timelines = ModelRc::default();
+        return;
+    }
+    leaf.x_title = if empty {
+        "".into()
+    } else {
+        chart::time_title(start, now, src.locale, &offset).into()
+    };
+    leaf.plots = ModelRc::new(VecModel::from(plots));
+    leaf.timelines = ModelRc::new(VecModel::from(timelines));
+    leaf.detail = if empty {
+        src.locale.loading.into()
+    } else {
+        "".into()
+    };
+}
+
+/// Add a live state to an entity's history (if it changed), dropping what is
+/// older than `keep_from`.
+pub fn append_state(h: &mut StateHistory, t: f64, state: &str, keep_from: f64) {
+    if h.last().is_some_and(|(_, s)| s == state) {
+        return;
+    }
+    let t = h.last().map_or(t, |(last, _)| t.max(*last));
+    h.push((t, state.to_string()));
+    // Keep the state in force at `keep_from` (the line starts with it).
+    let first_kept = h.iter().rposition(|(t, _)| *t <= keep_from).unwrap_or(0);
+    if first_kept > 0 {
+        h.drain(..first_kept);
+    }
+}

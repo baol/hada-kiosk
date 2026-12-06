@@ -14,8 +14,11 @@ export TZ=UTC                # forecast labels use the local time zone
 F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
    --icons tests/fixtures/icons.json --events tests/fixtures/events.json
    --forecast tests/fixtures/forecast.json
+   --history tests/fixtures/history.json --areas tests/fixtures/areas.json
    --artwork media_player.av_receiver=tests/fixtures/artwork.png
    --artwork image.apple_music_artwork=tests/fixtures/artwork.png
+   --artwork camera.front_door=tests/fixtures/artwork.png
+   --artwork picture:/local/living_room.jpg=tests/fixtures/artwork.png
    --covers tests/fixtures/covers)
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view home    --size 1024x600 --screenshot "$OUT/landscape-home.png"
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view devices --size 1024x600 --screenshot "$OUT/landscape-devices.png"
@@ -33,6 +36,11 @@ F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 600x1024 --scroll 300 --screenshot "$OUT/picture-card.png"
 # Heading, nested stacks and visibility conditions (the wide-screen section shows in landscape).
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view rooms   --size 1024x600 --screenshot "$OUT/rooms.png"
+# History and statistics graphs: labelled axes, ticks spaced to fit the width.
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view graphs  --size 1024x600 --screenshot "$OUT/graphs.png"
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view graphs  --size 600x1024 --screenshot "$OUT/portrait-graphs.png"
+# Thermostat, light, entity, area, picture-entity and picture-glance cards.
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view climate --size 1024x1600 --screenshot "$OUT/climate.png"
 # The same portrait view in Italian, showing Home Assistant's own translations.
 "$BIN" "${F[@]}" --lang it --view kiosk   --size 600x1024 \
   --translations tests/fixtures/translations_it.json --screenshot "$OUT/portrait-kiosk-it.png"
