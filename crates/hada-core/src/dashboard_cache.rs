@@ -149,6 +149,7 @@ mod tests {
                 name: None,
                 icon: Some("mdi:weather-night".into()),
                 action: Some(ActionSpec::Navigate("/lovelace/kiosk".into())),
+                look: Default::default(),
             },
             title: None,
             grid,
@@ -238,6 +239,7 @@ mod tests {
                 data: serde_json::json!({"transition": 2.5, "x": [1, "a", null]}),
                 target: serde_json::json!({"entity_id": "scene.evening"}),
             }),
+            look: Default::default(),
         };
         let s = Stored {
             key: "k".into(),

@@ -105,6 +105,28 @@ pub struct CardNode {
     pub visibility: Vec<Condition>,
 }
 
+/// What a `button` card shows: `show_name`, `show_icon`, `show_state` and
+/// `icon_height` (px).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ButtonLook {
+    pub show_name: bool,
+    pub show_icon: bool,
+    pub show_state: bool,
+    pub icon_height: Option<u32>,
+}
+
+impl Default for ButtonLook {
+    /// HA's defaults: name and icon, no state.
+    fn default() -> Self {
+        ButtonLook {
+            show_name: true,
+            show_icon: true,
+            show_state: false,
+            icon_height: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CardKind {
     Tile {
@@ -114,6 +136,9 @@ pub enum CardKind {
         vertical: bool,
         /// Tap on the tile body toggles the entity (HA default `icon_tap_action: toggle`).
         tap_toggles: bool,
+        /// `state_content`: what the second line shows, in order (`state`,
+        /// `last_changed`, `last_updated` or attribute names); empty = the state.
+        state_content: Vec<String>,
     },
     Entities {
         rows: Vec<Row>,
@@ -168,6 +193,7 @@ pub enum CardKind {
         name: Option<String>,
         icon: Option<String>,
         action: Option<ActionSpec>,
+        look: ButtonLook,
     },
     /// `calendar` card: upcoming events of one or more calendar entities.
     Calendar {
@@ -628,6 +654,23 @@ impl Dashboard {
             for e in entities {
                 let h = out.entry(e.entity_id.clone()).or_insert(0);
                 *h = (*h).max(hours);
+            }
+        });
+        out
+    }
+
+    /// Attributes the cards name besides the ones the UI always reads (a tile's
+    /// `state_content`), for the state store to keep.
+    pub fn extra_attributes(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        self.for_each_card(&mut |c| {
+            if let CardKind::Tile { state_content, .. } = &c.kind {
+                out.extend(
+                    state_content
+                        .iter()
+                        .filter(|n| !crate::domain::STATE_CONTENT_BUILTINS.contains(&n.as_str()))
+                        .cloned(),
+                );
             }
         });
         out

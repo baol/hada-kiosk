@@ -66,6 +66,8 @@ pub struct RowSpec {
     pub attribute: Option<String>,
     /// Badge rows: which parts are hidden (`show_name`, `show_state`, `show_icon` = false).
     pub hide: Option<(bool, bool, bool)>,
+    /// A tile's `state_content` (empty: the state).
+    pub state_content: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -694,6 +696,7 @@ impl Builder<'_> {
                 action_name: None,
                 attribute: None,
                 hide: Some((!b.show_name, !b.show_state, !b.show_icon)),
+                state_content: Vec::new(),
             };
             let mut row = RowData::default();
             fill_row(
@@ -952,6 +955,7 @@ impl Builder<'_> {
                 hide_state,
                 vertical,
                 tap_toggles,
+                state_content,
             } => {
                 leaf.kind = 0;
                 leaf.hide_state = *hide_state;
@@ -959,7 +963,22 @@ impl Builder<'_> {
                 leaf.tap_toggles = *tap_toggles;
                 // A select tile lists its options on a tap, so its row carries the control.
                 let interactive = domain::is_select(entity.domain());
-                self.push_row(&rows_model, card_id, entity, interactive, None, 0);
+                if state_content.is_empty() {
+                    self.push_row(&rows_model, card_id, entity, interactive, None, 0);
+                } else {
+                    self.push_row_spec(
+                        &rows_model,
+                        RowSpec {
+                            entity: entity.clone(),
+                            interactive,
+                            action_name: None,
+                            attribute: None,
+                            hide: None,
+                            state_content: state_content.clone(),
+                        },
+                        0,
+                    );
+                }
                 for f in features {
                     if matches!(f, Feature::Unknown(name) if { tracing::info!("ignoring unsupported tile feature {name}"); true })
                     {
@@ -1044,6 +1063,7 @@ impl Builder<'_> {
                                 action_name: None,
                                 attribute: None,
                                 hide: None,
+                                state_content: Vec::new(),
                             },
                         });
                 }
@@ -1078,6 +1098,7 @@ impl Builder<'_> {
                             action_name: None,
                             attribute: Some(format!("\u{1}{attr}\u{1}{unit}")),
                             hide: None,
+                            state_content: Vec::new(),
                         };
                         let mut row = RowData::default();
                         fill_row(
@@ -1150,6 +1171,7 @@ impl Builder<'_> {
                         action_name: None,
                         attribute: None,
                         hide: Some((true, false, false)),
+                        state_content: Vec::new(),
                     };
                     let mut row = RowData::default();
                     fill_row(
@@ -1188,8 +1210,13 @@ impl Builder<'_> {
                 name,
                 icon,
                 action,
+                look,
             } => {
                 leaf.kind = 7;
+                leaf.show_name = look.show_name;
+                leaf.show_icon = look.show_icon;
+                leaf.show_state = look.show_state && entity.is_some();
+                leaf.icon_size = look.icon_height.unwrap_or(0) as f32;
                 let key = format!("card:{card_id}");
                 self.cards[card_id].row_actions.insert(
                     key.clone(),
@@ -1217,6 +1244,7 @@ impl Builder<'_> {
                                 action_name: None,
                                 attribute: None,
                                 hide: None,
+                                state_content: Vec::new(),
                             },
                         });
                 } else {
@@ -1645,6 +1673,7 @@ impl Builder<'_> {
                             action_name: action_name.clone(),
                             attribute: None,
                             hide: None,
+                            state_content: Vec::new(),
                         },
                     });
             }
@@ -1694,6 +1723,7 @@ impl Builder<'_> {
                         suffix.as_deref().unwrap_or("")
                     )),
                     hide: None,
+                    state_content: Vec::new(),
                 };
                 let mut row = RowData {
                     kind: 5,
@@ -1739,22 +1769,39 @@ impl Builder<'_> {
         action_name: Option<&str>,
         kind: i32,
     ) {
-        let idx = rows_model.row_count();
-        let row = self.entity_row(entity, interactive, action_name, kind);
+        let spec = RowSpec {
+            entity: entity.clone(),
+            interactive,
+            action_name: action_name.map(str::to_string),
+            attribute: None,
+            hide: None,
+            state_content: Vec::new(),
+        };
+        self.push_row_spec(rows_model, spec, kind);
+    }
+
+    /// A row with its own spec (for options `push_row` has no parameter for).
+    fn push_row_spec(&mut self, rows_model: &Rc<VecModel<RowData>>, spec: RowSpec, kind: i32) {
+        let mut row = RowData {
+            kind,
+            ..RowData::default()
+        };
+        fill_row(
+            &mut row,
+            &spec,
+            self.ctx.store.get(&spec.entity.entity_id),
+            self.ctx.icons,
+            self.ctx.translations,
+        );
+        let index = rows_model.row_count();
         rows_model.push(row);
         self.index
-            .entry(entity.entity_id.clone())
+            .entry(spec.entity.entity_id.clone())
             .or_default()
             .push(RowRef::Row {
                 model: rows_model.clone(),
-                index: idx,
-                spec: RowSpec {
-                    entity: entity.clone(),
-                    interactive,
-                    action_name: action_name.map(str::to_string),
-                    attribute: None,
-                    hide: None,
-                },
+                index,
+                spec,
             });
     }
 
@@ -1771,6 +1818,7 @@ impl Builder<'_> {
             action_name: action_name.map(str::to_string),
             attribute: None,
             hide: None,
+            state_content: Vec::new(),
         };
         let mut row = RowData {
             kind,
@@ -1905,6 +1953,9 @@ pub fn fill_row(
                     other => other.to_string(),
                 });
                 format!("{prefix}{}{suffix}", v.unwrap_or_else(|| "—".into())).into()
+            } else if !spec.state_content.is_empty() {
+                let now = hada_core::timefmt::now_unix();
+                domain::state_content_text(id, s, &spec.state_content, now, tr).into()
             } else {
                 domain::format_state_tr(id, s, hada_core::timefmt::now_unix(), tr).into()
             };
@@ -2026,6 +2077,7 @@ mod tests {
             action_name: None,
             attribute: None,
             hide: None,
+            state_content: Vec::new(),
         };
         let mut row = RowData::default();
         fill_row(&mut row, &spec, Some(&st), &IconResolver::default(), None);
@@ -2038,6 +2090,22 @@ mod tests {
         assert_eq!(f.kind, ControlKind::Select);
         assert_eq!(f.label, "all");
         assert!(f.available);
+    }
+
+    #[test]
+    fn tile_state_content_row() {
+        let spec = RowSpec {
+            entity: EntityRef::new("sensor.np"),
+            interactive: false,
+            action_name: None,
+            attribute: None,
+            hide: None,
+            state_content: vec!["state".into(), "artist".into()],
+        };
+        let st = EntityState::new("Lumen").with_attr("artist", serde_json::json!("Tessellate"));
+        let mut row = RowData::default();
+        fill_row(&mut row, &spec, Some(&st), &IconResolver::default(), None);
+        assert_eq!(row.state_text, "Lumen · Tessellate");
     }
 
     #[test]

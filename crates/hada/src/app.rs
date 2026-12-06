@@ -416,6 +416,7 @@ impl App {
             return;
         }
         tracing::info!("building UI for {} views", d.views.len());
+        self.store.keep_attributes(d.extra_attributes());
         self.dashboard = Some(d);
         self.rebuild();
     }

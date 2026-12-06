@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Attributes the UI reads. Everything else is dropped to keep memory small.
@@ -219,6 +219,9 @@ pub fn prune_attributes(mut attrs: Map<String, Value>) -> Map<String, Value> {
 #[derive(Debug, Default, Clone)]
 pub struct StateStore {
     map: HashMap<Arc<str>, EntityState>,
+    /// Attributes kept besides `KEPT_ATTRIBUTES`: the ones the dashboard names
+    /// (a tile's `state_content`, for example).
+    extra: HashSet<String>,
 }
 
 impl StateStore {
@@ -246,15 +249,37 @@ impl StateStore {
         self.map.remove(id)
     }
 
+    /// Also keep these attributes from now on (states already stored keep
+    /// what they had until the entity next changes).
+    pub fn keep_attributes<I: IntoIterator<Item = String>>(&mut self, names: I) {
+        self.extra = names.into_iter().collect();
+    }
+
+    fn prune(&self, mut attrs: Map<String, Value>) -> Map<String, Value> {
+        attrs.retain(|k, _| KEPT_ATTRIBUTES.contains(&k.as_str()) || self.extra.contains(k));
+        attrs
+    }
+
     /// Apply one event. Returns the ids whose state changed (added, changed or removed).
     pub fn apply(&mut self, ev: EntitiesEvent) -> Vec<Arc<str>> {
         let mut changed: Vec<Arc<str>> = Vec::with_capacity(ev.a.len() + ev.c.len() + ev.r.len());
         for (id, cs) in ev.a {
             let key = self.key_for(&id);
-            self.map.insert(key.clone(), cs.into());
+            let st = EntityState {
+                state: cs.s,
+                attributes: self.prune(cs.a),
+                last_changed: cs.lc,
+                last_updated: cs.lu.unwrap_or(cs.lc),
+            };
+            self.map.insert(key.clone(), st);
             changed.push(key);
         }
-        for (id, diff) in ev.c {
+        for (id, mut diff) in ev.c {
+            let add_attrs = diff
+                .add
+                .as_mut()
+                .and_then(|a| a.a.take())
+                .map(|a| self.prune(a));
             let Some((key, st)) = self
                 .map
                 .get_key_value(id.as_str())
@@ -271,8 +296,8 @@ impl StateStore {
                 if let Some(s) = add.s {
                     st.state = s;
                 }
-                if let Some(a) = add.a {
-                    for (k, v) in prune_attributes(a) {
+                if let Some(a) = add_attrs {
+                    for (k, v) in a {
                         st.attributes.insert(k, v);
                     }
                 }
@@ -351,6 +376,28 @@ mod tests {
         let changed = store.apply(remove);
         assert_eq!(changed.len(), 1);
         assert!(store.get("sensor.t").is_none());
+    }
+
+    #[test]
+    fn extra_attributes_are_kept() {
+        let mut store = StateStore::new();
+        store.keep_attributes(["artist".to_string()]);
+        let add: EntitiesEvent = serde_json::from_value(json!({
+            "a": {"sensor.np": {"s": "Song", "a": {"artist": "Mina", "junk": 1}, "lc": 1.0}}
+        }))
+        .unwrap();
+        store.apply(add);
+        let np = store.get("sensor.np").unwrap();
+        assert_eq!(np.attr_str("artist"), Some("Mina"));
+        assert!(!np.attributes.contains_key("junk"));
+        let change: EntitiesEvent = serde_json::from_value(json!({
+            "c": {"sensor.np": {"+": {"a": {"artist": "Dalla", "junk": 2}}}}
+        }))
+        .unwrap();
+        store.apply(change);
+        let np = store.get("sensor.np").unwrap();
+        assert_eq!(np.attr_str("artist"), Some("Dalla"));
+        assert!(!np.attributes.contains_key("junk"));
     }
 
     #[test]

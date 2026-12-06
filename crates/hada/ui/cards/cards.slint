@@ -257,6 +257,9 @@ export component TileCard inherits Card {
     // (masonry views size cards by their content); the two headers are inside.
     VerticalLayout {
         padding: Theme.pad;
+        // In a sections grid one row is 56 px: 8 px above and below the 40 px icon.
+        padding-top: root.card.fixed-rows > 0 ? 8px : Theme.pad;
+        padding-bottom: root.card.fixed-rows > 0 ? 8px : Theme.pad;
         spacing: Theme.gap;
         if root.card.vertical: VerticalLayout {
             alignment: center;
@@ -1285,28 +1288,43 @@ export component MarkdownCard inherits Card {
 export component ButtonCard inherits Card {
     in property <LeafCard> card;
     property <RowData> main: root.card.rows[0];
+    property <string> label: root.card.title != "" ? root.card.title : root.main.name;
+    // One 56 px section row has room for the icon alone, a little smaller.
+    property <bool> one-row: root.card.fixed-rows == 1;
     background: ta.pressed ? Theme.pressed : Theme.card;
     VerticalLayout {
-        padding: Theme.pad;
+        padding: root.one-row ? 6px : Theme.pad;
         spacing: 6px;
         alignment: center;
         // Centred by a layout: a fixed-size icon directly in the column would cap
         // the card's width (and with it every cell of a grid or stack).
-        HorizontalLayout {
+        if root.card.show-icon: HorizontalLayout {
             alignment: center;
             Icon {
                 glyph: root.main.glyph;
-                size: 40px;
+                size: min(root.card.icon-size > 0 ? root.card.icon-size : 40px, root.one-row ? 32px : 400px);
                 color: root.main.active ? Theme.accent : Theme.text;
                 horizontal-alignment: center;
             }
         }
-        Text {
-            text: root.card.title != "" ? root.card.title : root.main.name;
+        if root.card.show-name && root.label != "" && !(root.one-row && root.card.show-icon): Text {
+            text: root.label;
             color: Theme.text;
             font-size: Theme.font-m;
             horizontal-alignment: center;
             overflow: elide;
+            // Elided text must not ask for its full width: stacks share it out evenly.
+            min-width: 0;
+            preferred-width: 0;
+        }
+        if root.card.show-state && !root.one-row: Text {
+            text: root.main.state-text;
+            color: Theme.text-dim;
+            font-size: Theme.font-s;
+            horizontal-alignment: center;
+            overflow: elide;
+            min-width: 0;
+            preferred-width: 0;
         }
     }
     ta := TouchArea {

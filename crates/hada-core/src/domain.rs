@@ -161,6 +161,41 @@ pub fn state_word(entity_id: &str, st: &EntityState, tr: Option<&Translations>) 
         .unwrap_or_else(|| pretty_word(&st.state))
 }
 
+/// `state_content` names that are not attributes.
+pub const STATE_CONTENT_BUILTINS: &[&str] = &["state", "last_changed", "last_updated"];
+
+/// A tile's second line from its `state_content`: the parts joined by " · ", as
+/// HA does. Missing or empty attributes are left out; with nothing left, the state.
+pub fn state_content_text(
+    entity_id: &str,
+    st: &EntityState,
+    parts: &[String],
+    now: f64,
+    tr: Option<&Translations>,
+) -> String {
+    let texts: Vec<String> = parts
+        .iter()
+        .filter_map(|p| match p.as_str() {
+            "state" => Some(format_state_tr(entity_id, st, now, tr)),
+            "last_changed" => Some(timefmt::relative(st.last_changed, now)),
+            "last_updated" => Some(timefmt::relative(st.last_updated, now)),
+            attr => match st.attributes.get(attr)? {
+                serde_json::Value::Null => None,
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Bool(b) => Some(pretty_word(if *b { "on" } else { "off" })),
+                serde_json::Value::Number(n) => Some(format_number(&n.to_string())),
+                other => Some(other.to_string()),
+            },
+        })
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    if texts.is_empty() {
+        format_state_tr(entity_id, st, now, tr)
+    } else {
+        texts.join(" · ")
+    }
+}
+
 /// State text using Home Assistant's translations when available.
 pub fn format_state_tr(
     entity_id: &str,
@@ -482,6 +517,23 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn state_content_joins_parts() {
+        let np = EntityState::new("Lumen")
+            .with_attr("artist", json!("Tessellate"))
+            .with_attr("album", json!(""))
+            .with_attr("track", json!(3));
+        let parts = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let text = |p: &[&str]| state_content_text("sensor.np", &np, &parts(p), 0.0, None);
+        assert_eq!(text(&["state", "artist"]), "Lumen · Tessellate");
+        assert_eq!(
+            text(&["artist", "album", "missing", "track"]),
+            "Tessellate · 3"
+        );
+        assert_eq!(text(&["missing"]), "Lumen", "nothing left: the state");
+        assert_eq!(text(&[]), "Lumen");
+    }
 
     #[test]
     fn domains_and_activity() {
