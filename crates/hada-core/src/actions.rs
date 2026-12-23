@@ -54,6 +54,12 @@ pub enum Action {
     SetHsColor(f64, f64),
     /// `light.turn_on` with a favourite colour, in its own form.
     SetLightColor(crate::favorites::LightColor),
+    /// A `media_player` service without data (`media_play`, `volume_up`, …).
+    MediaService(&'static str),
+    /// `media_player.shuffle_set`.
+    Shuffle(bool),
+    /// `media_player.repeat_set` (`off`, `one`, `all`).
+    Repeat(&'static str),
     /// Explicit `perform-action` from the dashboard config.
     Perform {
         domain: String,
@@ -238,6 +244,19 @@ impl EntityAction {
                             ServiceCall::new("light", "turn_on", id).with("effect", json!(mode)),
                         );
                     }
+                    ModeList::Source | ModeList::SoundMode => {
+                        if domain != "media_player" {
+                            return None;
+                        }
+                        let (service, field) = if *list == ModeList::Source {
+                            ("select_source", "source")
+                        } else {
+                            ("select_sound_mode", "sound_mode")
+                        };
+                        return Some(
+                            ServiceCall::new("media_player", service, id).with(field, json!(mode)),
+                        );
+                    }
                     ModeList::Select => unreachable!("handled above"),
                 };
                 if domain != "climate" {
@@ -256,6 +275,24 @@ impl EntityAction {
                     return None;
                 }
                 ServiceCall::new("light", "turn_on", id).with("color_temp_kelvin", json!(k))
+            }
+            Action::MediaService(service) => {
+                if domain != "media_player" {
+                    return None;
+                }
+                ServiceCall::new("media_player", service, id)
+            }
+            Action::Shuffle(on) => {
+                if domain != "media_player" {
+                    return None;
+                }
+                ServiceCall::new("media_player", "shuffle_set", id).with("shuffle", json!(on))
+            }
+            Action::Repeat(mode) => {
+                if domain != "media_player" {
+                    return None;
+                }
+                ServiceCall::new("media_player", "repeat_set", id).with("repeat", json!(mode))
             }
             Action::SetLightColor(c) => {
                 if domain != "light" {
@@ -420,6 +457,50 @@ mod tests {
         let c = call("climate.ac", Action::SetHumidity(44.6));
         assert_eq!(c.service, "set_humidity");
         assert_eq!(c.service_data.get("humidity"), Some(&json!(45.0)));
+    }
+
+    #[test]
+    fn media_player_features() {
+        use crate::model::ModeList;
+        let c = call(
+            "media_player.m",
+            Action::SetMode(ModeList::Source, "TV".into()),
+        );
+        assert_eq!(
+            (c.service.as_str(), c.service_data.get("source")),
+            ("select_source", Some(&json!("TV")))
+        );
+        let c = call(
+            "media_player.m",
+            Action::SetMode(ModeList::SoundMode, "movie".into()),
+        );
+        assert_eq!(
+            (c.service.as_str(), c.service_data.get("sound_mode")),
+            ("select_sound_mode", Some(&json!("movie")))
+        );
+        let c = call("media_player.m", Action::MediaService("volume_down"));
+        assert_eq!(
+            (c.domain.as_str(), c.service.as_str()),
+            ("media_player", "volume_down")
+        );
+        let c = call("media_player.m", Action::Shuffle(true));
+        assert_eq!(
+            (c.service.as_str(), c.service_data.get("shuffle")),
+            ("shuffle_set", Some(&json!(true)))
+        );
+        let c = call("media_player.m", Action::Repeat("one"));
+        assert_eq!(
+            (c.service.as_str(), c.service_data.get("repeat")),
+            ("repeat_set", Some(&json!("one")))
+        );
+        for a in [
+            Action::SetMode(ModeList::Source, "TV".into()),
+            Action::MediaService("media_play"),
+            Action::Shuffle(true),
+            Action::Repeat("all"),
+        ] {
+            assert!(EntityAction::new("light.l", a).to_service_call().is_none());
+        }
     }
 
     #[test]

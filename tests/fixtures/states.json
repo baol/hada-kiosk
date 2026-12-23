@@ -209,6 +209,43 @@
    "lc": 1794207600.0,
    "s": "on"
   },
+  "media_player.studio_speaker": {
+   "a": {
+    "friendly_name": "Studio speaker",
+    "is_volume_muted": false,
+    "media_title": "Morning Show",
+    "repeat": "off",
+    "shuffle": false,
+    "sound_mode": "music",
+    "sound_mode_list": [
+     "movie",
+     "music",
+     "game",
+     "night"
+    ],
+    "source": "Radio",
+    "source_list": [
+     "TV",
+     "Radio",
+     "Bluetooth",
+     "Spotify"
+    ],
+    "supported_features": 384445,
+    "volume_level": 0.35
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "playing"
+  },
+  "media_player.bath_speaker": {
+   "a": {
+    "friendly_name": "Bath",
+    "supported_features": 384445
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "off"
+  },
   "cover.bedroom_blind": {
    "a": {
     "current_position": 40,

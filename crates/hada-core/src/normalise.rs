@@ -798,6 +798,32 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         "target-humidity" => Feature::TargetHumidity,
         "light-color-temp" => Feature::LightColorTemp,
         "light-color-favorites" => Feature::LightColorFavorites,
+        "media-player-playback" => Feature::MediaPlayback {
+            controls: f.extra.get("controls").and_then(|v| v.as_array()).map(|a| {
+                a.iter()
+                    .filter_map(|c| c.as_str().and_then(PlaybackControl::from_name))
+                    .collect()
+            }),
+            hide_disabled: f
+                .extra
+                .get("hide_disabled_controls")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        },
+        "media-player-volume-buttons" => Feature::MediaVolumeButtons {
+            step: f
+                .extra
+                .get("step")
+                .and_then(|v| v.as_f64())
+                .map_or(5, |s| s.round().clamp(1.0, 100.0) as u8),
+            show_mute: f
+                .extra
+                .get("show_mute_button")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        },
+        "media-player-source" => dropdown(f, ModeList::Source, "sources"),
+        "media-player-sound-mode" => dropdown(f, ModeList::SoundMode, "sound_modes"),
         "light-color" => Feature::LightColor {
             controls: match f.extra.get("controls").and_then(|v| v.as_str()) {
                 Some("saturation") => ColorControls::Saturation,
@@ -806,18 +832,23 @@ pub fn feature(f: &FeatureConfig) -> Feature {
             },
         },
         // Always a dropdown in HA; `effects:` filters and orders the list.
-        "light-effect" => match modes(f, ModeList::Effect, "effects", ModeStyle::Dropdown) {
-            Feature::Modes { list, only, .. } => Feature::Modes {
-                list,
-                style: ModeStyle::Dropdown,
-                only,
-            },
-            other => other,
-        },
+        "light-effect" => dropdown(f, ModeList::Effect, "effects"),
         "button" => Feature::Button {
             action_name: f.action_name.clone(),
         },
         other => Feature::Unknown(other.to_string()),
+    }
+}
+
+/// A mode list HA always shows as a dropdown, filtered by `key`.
+fn dropdown(f: &FeatureConfig, list: ModeList, key: &str) -> Feature {
+    match modes(f, list, key, ModeStyle::Dropdown) {
+        Feature::Modes { list, only, .. } => Feature::Modes {
+            list,
+            style: ModeStyle::Dropdown,
+            only,
+        },
+        other => other,
     }
 }
 
@@ -1574,6 +1605,57 @@ views:
         assert_eq!(of("target-humidity"), Feature::TargetHumidity);
         assert_eq!(of("light-color-temp"), Feature::LightColorTemp);
         assert_eq!(of("light-color-favorites"), Feature::LightColorFavorites);
+        // Media: HA's defaults, then the options.
+        assert_eq!(
+            of("media-player-playback"),
+            Feature::MediaPlayback {
+                controls: None,
+                hide_disabled: false
+            }
+        );
+        assert_eq!(
+            of("media-player-volume-buttons"),
+            Feature::MediaVolumeButtons {
+                step: 5,
+                show_mute: true
+            }
+        );
+        let parsed = |v: serde_json::Value| {
+            feature(&serde_json::from_value::<crate::lovelace::FeatureConfig>(v).unwrap())
+        };
+        assert_eq!(
+            parsed(serde_json::json!({"type": "media-player-playback",
+                "controls": ["shuffle", "media_play_pause", "nonsense"], "hide_disabled_controls": true})),
+            Feature::MediaPlayback {
+                controls: Some(vec![PlaybackControl::Shuffle, PlaybackControl::PlayPause]),
+                hide_disabled: true
+            }
+        );
+        assert_eq!(
+            parsed(
+                serde_json::json!({"type": "media-player-volume-buttons", "step": 10, "show_mute_button": false})
+            ),
+            Feature::MediaVolumeButtons {
+                step: 10,
+                show_mute: false
+            }
+        );
+        assert_eq!(
+            parsed(serde_json::json!({"type": "media-player-source", "sources": ["TV"]})),
+            Feature::Modes {
+                list: ModeList::Source,
+                style: ModeStyle::Dropdown,
+                only: vec!["TV".into()]
+            }
+        );
+        assert_eq!(
+            of("media-player-sound-mode"),
+            Feature::Modes {
+                list: ModeList::SoundMode,
+                style: ModeStyle::Dropdown,
+                only: vec![]
+            }
+        );
         let with = |v: serde_json::Value| {
             feature(&serde_json::from_value::<crate::lovelace::FeatureConfig>(v).unwrap())
         };
@@ -1783,7 +1865,7 @@ views:
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 79, "{ids:?}");
+        assert_eq!(ids.len(), 81, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

@@ -29,6 +29,8 @@ export global Actions {
     callback open-select(entity-id: string, list: int);
     // A mode was chosen, in the picker or with a mode button.
     callback set-mode(entity-id: string, list: int, value: string);
+    // media-player-playback: the `index`th button of the player's row.
+    callback media-button(entity-id: string, index: int);
     // light-color-favorites: the light's `index`th favourite colour.
     callback set-favorite(entity-id: string, index: int);
     // Cover wall: a cover was tapped.
@@ -203,6 +205,9 @@ component FeatureRow {
     in property <int> card-id;
     // hue-saturation: the saturation is the large slider (after a tap on the swatch).
     property <bool> saturation-first;
+    // volume-buttons: the volume shown, ahead of the player's answer.
+    property <float> volume: root.feature.value;
+    changed feature => { root.volume = root.feature.value; }
     property <bool> gradient: root.feature.slider-kind == SliderKind.color-temp
         || root.feature.slider-kind == SliderKind.hue || root.feature.slider-kind == SliderKind.saturation;
     HorizontalLayout {
@@ -300,6 +305,76 @@ component FeatureRow {
             enabled: root.feature.available;
             pending: root.feature.pending;
             clicked => { Actions.open-select(root.feature.entity-id, root.feature.mode-list); }
+        }
+        // As in HA: in a tile under 200 px, a row of more than 3 loses previous/next.
+        if root.feature.kind == ControlKind.playback: playback := Rectangle {
+            height: 48px;
+            horizontal-stretch: 1;
+            property <bool> narrow: self.width < 200px && root.feature.buttons.length > 3;
+            property <int> shown: self.narrow ? root.feature.count-narrow : root.feature.buttons.length;
+            property <length> w: self.shown > 0 ? (self.width - (self.shown - 1) * 6px) / self.shown : 0;
+            for b[i] in root.feature.buttons: IconButton {
+                property <int> r: playback.narrow ? b.rank-narrow : b.rank;
+                visible: self.r >= 0;
+                x: max(0, self.r) * (playback.w + 6px);
+                y: 2px;
+                width: playback.w;
+                height: 44px;
+                glyph: b.glyph;
+                compact: true;
+                enabled: root.feature.available && !b.disabled && self.r >= 0;
+                clicked => { Actions.media-button(root.feature.entity-id, i); }
+            }
+        }
+        // − volume +, as HA's number buttons; then mute.
+        if root.feature.kind == ControlKind.volume-buttons: HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 44px;
+                border-radius: 12px;
+                background: Theme.card-raised;
+                opacity: root.feature.available ? 1 : 0.4;
+                HorizontalLayout {
+                    IconButton {
+                        glyph: "\u{F0374}";  // minus
+                        compact: true;
+                        min-width: 32px;
+                        enabled: root.feature.available && root.volume > 0;
+                        clicked => {
+                            root.volume = max(0, root.volume - root.feature.step);
+                            Actions.action(root.feature.entity-id, ActionKind.set-volume, root.volume, root.card-id);
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        text: round(root.volume) + " %";
+                        color: Theme.text;
+                        font-size: Theme.font-s;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    IconButton {
+                        glyph: "\u{F0415}";  // plus
+                        compact: true;
+                        min-width: 32px;
+                        enabled: root.feature.available && root.volume < 100;
+                        clicked => {
+                            root.volume = min(100, root.volume + root.feature.step);
+                            Actions.action(root.feature.entity-id, ActionKind.set-volume, root.volume, root.card-id);
+                        }
+                    }
+                }
+            }
+            if root.feature.can-mute: IconButton {
+                compact: true;
+                min-width: 32px;
+                glyph: root.feature.muted ? "\u{F0581}" : "\u{F057E}";  // volume-off / volume-high
+                enabled: root.feature.available;
+                clicked => { Actions.action(root.feature.entity-id, ActionKind.mute, root.feature.muted ? 0 : 1, root.card-id); }
+            }
         }
         // As in HA: as many favourites as fit, at least 32 px each, in order.
         if root.feature.kind == ControlKind.color-favorites: pills := Rectangle {

@@ -391,10 +391,66 @@ pub enum Feature {
     },
     /// `light-color-favorites`: a button per favourite colour.
     LightColorFavorites,
+    /// `media-player-playback`: a row of playback buttons. `controls`: the
+    /// card's (None: HA's default row); `hide_disabled`: leave out the
+    /// buttons that do not apply now instead of dimming them.
+    MediaPlayback {
+        controls: Option<Vec<PlaybackControl>>,
+        hide_disabled: bool,
+    },
+    /// `media-player-volume-buttons`: − volume + in `step` %, and mute.
+    MediaVolumeButtons {
+        step: u8,
+        show_mute: bool,
+    },
     Button {
         action_name: Option<String>,
     },
     Unknown(String),
+}
+
+/// One button of `media-player-playback` (its `controls:` names).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlaybackControl {
+    TurnOn,
+    TurnOff,
+    /// On or off, as the player is.
+    Power,
+    Play,
+    Pause,
+    /// Play, or pause (stop if it cannot pause) while playing.
+    PlayPause,
+    Stop,
+    Previous,
+    Next,
+    VolumeDown,
+    VolumeUp,
+    VolumeMute,
+    Shuffle,
+    Repeat,
+}
+
+impl PlaybackControl {
+    pub fn from_name(s: &str) -> Option<Self> {
+        use PlaybackControl::*;
+        Some(match s {
+            "turn_on" => TurnOn,
+            "turn_off" => TurnOff,
+            "power" => Power,
+            "media_play" => Play,
+            "media_pause" => Pause,
+            "media_play_pause" => PlayPause,
+            "media_stop" => Stop,
+            "media_previous_track" => Previous,
+            "media_next_track" => Next,
+            "volume_down" => VolumeDown,
+            "volume_up" => VolumeUp,
+            "volume_mute" => VolumeMute,
+            "shuffle" => Shuffle,
+            "repeat" => Repeat,
+            _ => return None,
+        })
+    }
 }
 
 /// Which sliders a `light-color` feature shows (`controls:`; HA's default: hue).
@@ -417,10 +473,14 @@ pub enum ModeList {
     Swing,
     SwingHorizontal,
     Effect,
+    /// A media player's sources.
+    Source,
+    /// A media player's sound modes.
+    SoundMode,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 7] = [
+    const ALL: [ModeList; 9] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
@@ -428,6 +488,8 @@ impl ModeList {
         ModeList::Swing,
         ModeList::SwingHorizontal,
         ModeList::Effect,
+        ModeList::Source,
+        ModeList::SoundMode,
     ];
 
     /// A small number for the UI, and back.
