@@ -1,0 +1,3 @@
+{
+  "Temperature: {{ states('sensor.nas_temperature') }} °C\n{% if is_state('update.nas_os', 'on') %}An update is available{% else %}Up to date{% endif %}": "Temperature: 41 °C\nUp to date"
+}

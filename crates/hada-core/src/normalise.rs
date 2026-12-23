@@ -470,12 +470,33 @@ pub fn card(c: &CardConfig) -> CardNode {
                 grid_opts(c, SECTION_COLUMNS, Some(1)),
             )
         }
-        "markdown" => (
-            CardKind::Markdown {
-                lines: markdown_lines(c.content.as_deref().unwrap_or("")),
-            },
-            grid_opts(c, SECTION_COLUMNS, None),
-        ),
+        "markdown" => {
+            let content = c.content.as_deref().unwrap_or("");
+            // Templates are rendered by Home Assistant; `entity_id` (one or a
+            // list) names entities that re-render it.
+            let template = Template::is_template(content).then(|| Template {
+                template: content.to_string(),
+                entity_ids: match c.extra.get("entity_id") {
+                    Some(serde_json::Value::String(s)) => vec![s.clone()],
+                    Some(serde_json::Value::Array(a)) => a
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect(),
+                    _ => Vec::new(),
+                },
+            });
+            (
+                CardKind::Markdown {
+                    lines: if template.is_some() {
+                        Vec::new()
+                    } else {
+                        markdown_lines(content)
+                    },
+                    template,
+                },
+                grid_opts(c, SECTION_COLUMNS, None),
+            )
+        }
         "calendar" => {
             let entities = c
                 .entities
@@ -1574,13 +1595,65 @@ views:
         };
         let links = cards.iter().find(|c| c.raw_type == "markdown").unwrap();
         match &links.kind {
-            CardKind::Markdown { lines } => {
+            CardKind::Markdown { lines, .. } => {
                 assert_eq!(lines.len(), 7);
                 assert_eq!(lines[0].text, "NAS");
                 assert_eq!(lines[0].url.as_deref(), Some("http://nas.local:5000"));
             }
             _ => panic!(),
         }
+    }
+
+    #[test]
+    fn markdown_templates() {
+        let d = normalise(
+            &LovelaceConfig::from_yaml_str(
+                r#"
+views:
+  - cards:
+      - type: markdown
+        content: "Plain **text**"
+      - type: markdown
+        entity_id: [sensor.a, sensor.b]
+        content: "{{ states('sensor.a') }}"
+      - type: vertical-stack
+        cards:
+          - type: markdown
+            content: "{% if true %}yes{% endif %}"
+  - cards:
+      - type: markdown
+        entity_id: sensor.a
+        content: "{{ states('sensor.a') }}"
+"#,
+            )
+            .unwrap(),
+        );
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        match &cards[0].kind {
+            CardKind::Markdown { lines, template } => {
+                assert_eq!(lines[0].text, "Plain text");
+                assert_eq!(*template, None);
+            }
+            _ => panic!(),
+        }
+        match &cards[1].kind {
+            CardKind::Markdown { lines, template } => {
+                assert!(lines.is_empty());
+                let t = template.as_ref().unwrap();
+                assert_eq!(t.template, "{{ states('sensor.a') }}");
+                assert_eq!(t.entity_ids, ["sensor.a", "sensor.b"]);
+            }
+            _ => panic!(),
+        }
+        // Inside a stack too; the same text with other hints is another subscription.
+        let all = d.templates();
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().any(|t| t.template.starts_with("{% if")));
+        assert!(all
+            .iter()
+            .any(|t| t.entity_ids == ["sensor.a"] && t.template.contains("states")));
     }
 
     #[test]

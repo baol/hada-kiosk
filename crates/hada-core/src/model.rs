@@ -177,7 +177,11 @@ pub enum CardKind {
         cards: Vec<CardNode>,
     },
     Markdown {
+        /// The content as written; for a template, what it showed last is kept
+        /// by the UI, and these lines stay empty.
         lines: Vec<MarkdownLine>,
+        /// Content with `{{ }}` or `{% %}`: rendered by Home Assistant.
+        template: Option<Template>,
     },
     /// `heading` card: a section title or subtitle, an icon and entity badges.
     Heading {
@@ -295,6 +299,23 @@ pub struct StatisticsRequest {
     pub days: u32,
     pub period: String,
     pub ids: Vec<Arc<str>>,
+}
+
+/// A Jinja template rendered by Home Assistant (`render_template`), as the
+/// markdown card's content is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Template {
+    pub template: String,
+    /// The card's `entity_id` option: entities whose changes re-render it, as
+    /// a hint beside the ones Home Assistant finds in the template.
+    pub entity_ids: Vec<String>,
+}
+
+impl Template {
+    /// Whether text has template syntax; plain text is shown as it is.
+    pub fn is_template(text: &str) -> bool {
+        text.contains("{{") || text.contains("{%")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -569,7 +590,11 @@ impl CardNode {
                 }
                 rows_total
             }
-            CardKind::Markdown { lines } => header + lines.len() as u32,
+            // A template's lines are only known once rendered: a guess.
+            CardKind::Markdown {
+                template: Some(_), ..
+            } => header + 3,
+            CardKind::Markdown { lines, .. } => header + lines.len() as u32,
             CardKind::Button { .. } => 2,
             CardKind::Calendar { .. } => 8,
             CardKind::Weather {
@@ -585,6 +610,18 @@ impl CardNode {
             CardKind::Statistics { .. } => 5,
             CardKind::Map { aspect, .. } => (6.0 * aspect).round().max(2.0) as u32,
             CardKind::Unsupported { .. } => 2,
+        }
+    }
+
+    fn collect_templates(&self, out: &mut std::collections::BTreeSet<Template>) {
+        match &self.kind {
+            CardKind::Markdown {
+                template: Some(t), ..
+            } => {
+                out.insert(t.clone());
+            }
+            CardKind::Grid { cards, .. } => cards.iter().for_each(|c| c.collect_templates(out)),
+            _ => {}
         }
     }
 
@@ -750,6 +787,23 @@ impl Dashboard {
     }
 
     /// Weather entities whose forecast is shown, with the configured forecast type.
+    /// Every template the dashboard renders, once each.
+    pub fn templates(&self) -> std::collections::BTreeSet<Template> {
+        let mut out = std::collections::BTreeSet::new();
+        for v in &self.views {
+            match &v.layout {
+                Layout::Masonry(cards) | Layout::Panel(cards) => {
+                    cards.iter().for_each(|c| c.collect_templates(&mut out))
+                }
+                Layout::Sections { sections, .. } => sections
+                    .iter()
+                    .flat_map(|s| s.cards.iter())
+                    .for_each(|c| c.collect_templates(&mut out)),
+            }
+        }
+        out
+    }
+
     pub fn weather_entities(&self) -> std::collections::BTreeMap<Arc<str>, Option<ForecastType>> {
         let mut out = std::collections::BTreeMap::new();
         for v in &self.views {
