@@ -15,6 +15,9 @@ Picking up work:
   two agents do not take the same item.
 - Keep to the item's scope. Something else found on the way is a new item in
   the plan, not part of the PR.
+- Never pick up anything under "Out of scope". hada opens no windows or
+  popups on a tap; an item that turns out to need one is a question for the
+  maintainer, not something to build.
 
 Updating it, in the same PR as the feature (never in a later one):
 - Item fully done: remove it. Git history keeps it.

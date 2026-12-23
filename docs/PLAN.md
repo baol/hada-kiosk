@@ -30,24 +30,14 @@ but never run, so buttons and tiles that switch views do nothing. Subviews
 `hold_action` is read into `CardConfig` and then ignored; `double_tap_action`
 is not read at all. Both go wherever `tap_action` is used (tile, button,
 entities rows, picture cards, badges, heading entities), with HA's defaults
-(hold: more-info, double tap: none).
+(hold: more-info, double tap: none). more-info is out of scope (see the end),
+so a hold whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well, with
   tests in `normalise.rs`.
 
-### P1.3 more-info dialog — todo
-`more-info` is HA's default tap for most cards and rows. hada has no dialog,
-so these taps toggle or do nothing (see `badge_tap`, `PictureCard`). A native
-sheet per domain, in steps:
-1. Shell: name, state, last changed, the main control, close on tap outside.
-2. Domain controls: light (brightness, colour temperature), cover (position),
-   climate (target, modes), fan (speed), media player (transport, volume),
-   select / number.
-3. History: the 24 h graph `graph.rs` already draws.
-- Done when step 1 is in. Steps 2 and 3 stay here as `partial`.
-
-### P1.4 `confirmation` on actions — todo
+### P1.3 `confirmation` on actions — todo
 An action's `confirmation` (`text`, `exemptions`) runs it at once. Ask first
-with a small dialog. Before P1.3, so the dialog code is shared.
+with a small yes / no prompt; the select picker (`SelectPicker`) is the model.
 
 ## P2: cards and options that render wrong or as placeholders
 
@@ -112,3 +102,13 @@ Each one decided on its own, after asking: `custom:mushroom-*`,
 ### P3.3 `url` and `assist` actions — todo
 `url`: open the system browser on desktop and Android, nothing on kiosk.
 `assist`: no voice yet; keep it a no-op that logs.
+
+## Out of scope
+
+Not to be picked up; listed so nobody adds them again.
+
+- **more-info dialog.** HA opens a window with the entity's controls and
+  history (a sensor's history plot, a light's colour wheel) when a card or row
+  is tapped. hada opens no windows on a tap: where more-info is the action
+  (often the default), the tap toggles a toggleable entity, runs a script,
+  scene or button, and otherwise does nothing.
