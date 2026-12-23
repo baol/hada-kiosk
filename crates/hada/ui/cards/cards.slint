@@ -1573,7 +1573,10 @@ export component LeafCardView inherits VerticalLayout {
 export component GridCard inherits Card {
     in property <CardData> card;
     // As in HA, a grid or stack has no background of its own: its cards have theirs.
+    // No rounded corners either: the software renderer keeps a rounded rectangle's
+    // clipping in 16 bits, so a stack holding a long cover wall would overflow.
     background: transparent;
+    border-radius: 0;
     VerticalLayout {
         padding: 0px;
         spacing: Theme.gap;
