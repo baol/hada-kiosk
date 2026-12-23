@@ -83,6 +83,10 @@ struct Cli {
     /// (results of the area, device and entity registry list commands)
     #[arg(long)]
     areas: Option<PathBuf>,
+    /// Entity registry entries for --screenshot: the result of
+    /// `config/entity_registry/get_entries` (lights' favourite colours)
+    #[arg(long)]
+    entity_registry: Option<PathBuf>,
     /// Screenshot size, e.g. 1024x600
     #[arg(long, default_value = "1024x600")]
     size: String,
@@ -223,6 +227,7 @@ fn main() -> anyhow::Result<()> {
             templates: cli.templates.as_deref(),
             history: cli.history.as_deref(),
             areas: cli.areas.as_deref(),
+            entity_registry: cli.entity_registry.as_deref(),
             artwork: &cli.artwork,
             open_select: cli.open_select.as_deref(),
             covers: cli.covers.as_deref(),
@@ -267,6 +272,7 @@ struct Fixtures<'a> {
     templates: Option<&'a Path>,
     history: Option<&'a Path>,
     areas: Option<&'a Path>,
+    entity_registry: Option<&'a Path>,
     artwork: &'a [String],
     open_select: Option<&'a str>,
     covers: Option<&'a Path>,
@@ -291,6 +297,7 @@ fn screenshot(
         templates,
         history,
         areas,
+        entity_registry,
         artwork,
         open_select,
         covers,
@@ -331,6 +338,12 @@ fn screenshot(
                 &v["devices"],
                 &v["entities"],
             )));
+        }
+        if let Some(p) = entity_registry {
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p)?)?;
+            a.handle(HaEvent::LightFavorites(
+                hada_core::favorites::from_registry_entries(&v),
+            ));
         }
         if let Some(p) = states {
             let text = std::fs::read_to_string(p)?;

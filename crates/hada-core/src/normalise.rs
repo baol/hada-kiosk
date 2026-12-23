@@ -797,6 +797,7 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         ),
         "target-humidity" => Feature::TargetHumidity,
         "light-color-temp" => Feature::LightColorTemp,
+        "light-color-favorites" => Feature::LightColorFavorites,
         "light-color" => Feature::LightColor {
             controls: match f.extra.get("controls").and_then(|v| v.as_str()) {
                 Some("saturation") => ColorControls::Saturation,
@@ -1572,6 +1573,7 @@ views:
         assert_eq!(of("select-options"), Feature::SelectOptions);
         assert_eq!(of("target-humidity"), Feature::TargetHumidity);
         assert_eq!(of("light-color-temp"), Feature::LightColorTemp);
+        assert_eq!(of("light-color-favorites"), Feature::LightColorFavorites);
         let with = |v: serde_json::Value| {
             feature(&serde_json::from_value::<crate::lovelace::FeatureConfig>(v).unwrap())
         };
@@ -1763,6 +1765,14 @@ views:
         assert!(all
             .iter()
             .any(|t| t.entity_ids == ["sensor.a"] && t.template.contains("states")));
+    }
+
+    #[test]
+    fn lights_with_favourites() {
+        assert_eq!(
+            dash().favorite_color_lights(),
+            ["light.desk_strip", "light.hall_bulb"]
+        );
     }
 
     #[test]

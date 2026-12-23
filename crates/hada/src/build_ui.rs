@@ -222,6 +222,8 @@ pub struct Ctx<'a> {
     pub statistics: &'a crate::graph::StatisticsStore,
     /// Areas of area cards, by id (from the registries).
     pub areas: &'a HashMap<String, hada_core::area::Area>,
+    /// Lights' favourite colours (from their registry entries).
+    pub favorites: &'a hada_core::favorites::FavoriteColors,
 }
 
 struct Builder<'a> {
@@ -1955,6 +1957,12 @@ impl Builder<'_> {
             self.ctx.icons,
             self.ctx.translations,
         );
+        fill_favorites(
+            &mut f,
+            entity,
+            self.ctx.store.get(&entity.entity_id),
+            self.ctx.favorites,
+        );
         f
     }
 }
@@ -2041,6 +2049,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::Select => ControlKind::Select,
         Control::ModeButtons => ControlKind::ModeButtons,
         Control::HueSaturation => ControlKind::HueSaturation,
+        Control::ColorFavorites => ControlKind::ColorFavorites,
     }
 }
 
@@ -2113,6 +2122,31 @@ pub fn fill_row(
         row.step = sl.step as f32;
         row.unit = sl.unit.as_ref().into();
     }
+}
+
+/// A favourites row's colours (after `fill_feature`; nothing for other kinds).
+pub fn fill_favorites(
+    f: &mut FeatureData,
+    entity: &EntityRef,
+    st: Option<&EntityState>,
+    favorites: &hada_core::favorites::FavoriteColors,
+) {
+    if f.kind != ControlKind::ColorFavorites {
+        return;
+    }
+    let colors: Vec<slint::Color> =
+        hada_core::favorites::colors_for(favorites, &entity.entity_id, st)
+            .iter()
+            .map(|c| {
+                let [r, g, b] = c.display_rgb();
+                slint::Color::from_rgb_u8(r, g, b)
+            })
+            .collect();
+    // No favourites (a light without a registry entry): nothing, as in HA.
+    if colors.is_empty() {
+        f.kind = ControlKind::None;
+    }
+    f.colors = ModelRc::new(VecModel::from(colors));
 }
 
 pub fn fill_feature(
@@ -2311,6 +2345,50 @@ mod tests {
     }
 
     #[test]
+    fn light_favourites() {
+        use hada_core::favorites::{FavoriteColors, LightColor};
+        let st = EntityState::new("on")
+            .with_attr("supported_color_modes", json!(["color_temp"]))
+            .with_attr("min_color_temp_kelvin", json!(2000))
+            .with_attr("max_color_temp_kelvin", json!(6500));
+        let mut favs = FavoriteColors::new();
+        favs.insert(
+            "light.a".into(),
+            Some(vec![
+                LightColor::Rgb([1, 2, 3]),
+                LightColor::Hs(120.0, 100.0),
+            ]),
+        );
+        favs.insert("light.b".into(), None);
+        let fill = |id: &str| {
+            let entity = EntityRef::new(id);
+            let mut f = FeatureData::default();
+            fill_feature(
+                &mut f,
+                &entity,
+                &Feature::LightColorFavorites,
+                Some(&st),
+                &IconResolver::default(),
+                None,
+            );
+            fill_favorites(&mut f, &entity, Some(&st), &favs);
+            f
+        };
+        let a = fill("light.a");
+        assert_eq!(a.kind, ControlKind::ColorFavorites);
+        let colors: Vec<_> = a.colors.iter().collect();
+        assert_eq!(
+            colors,
+            [
+                slint::Color::from_rgb_u8(1, 2, 3),
+                slint::Color::from_rgb_u8(0, 255, 0)
+            ]
+        );
+        assert_eq!(fill("light.b").colors.row_count(), 4, "HA's defaults");
+        assert_eq!(fill("light.c").kind, ControlKind::None, "no registry entry");
+    }
+
+    #[test]
     fn climate_mode_features() {
         let entity = EntityRef::new("climate.ac");
         let st = EntityState::new("cool")
@@ -2430,6 +2508,7 @@ mod tests {
                 history: &HashMap::new(),
                 statistics: &HashMap::new(),
                 areas: &HashMap::new(),
+                favorites: &HashMap::new(),
             },
             900.0,
         );

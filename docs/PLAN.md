@@ -20,32 +20,32 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Missing tile features — partial (design for groups 1–2 in [design/light-media-features.md](design/light-media-features.md))
+### P1.1 Missing tile features — partial (design for group 1 in [design/light-media-features.md](design/light-media-features.md))
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed, numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
 swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
 modes to show), target humidity, light colour temperature, light colour
-(`controls: hue`, `saturation`, `hue_saturation`) and light effect. Mode lists
+(`controls: hue`, `saturation`, `hue_saturation`), light effect and light
+colour favourites (from the light's registry entry, else HA's defaults; read
+with `config/entity_registry/get_entries` at connect). Mode lists
 reuse `ModeList` and the option list; a new list of modes (fan presets, water
 heater, humidifier, media source) is another `ModeList`. Colour sliders use
 `GradientSlider`. Missing, in groups; each group is one PR, the first group
 first:
-1. Light: `light-color-favorites` (the light's favourites from its entity
-   registry entry, else HA's defaults)
-2. Media player: `media-player-playback`, `media-player-source`,
+1. Media player: `media-player-playback`, `media-player-source`,
    `media-player-sound-mode`, `media-player-volume-buttons`
-3. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
+2. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
    `cover-position-favorite`, `cover-tilt-favorite`
-4. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
+3. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
    P1.5 when the card asks for confirmation)
-5. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
+4. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
    `lawn-mower-commands`
-6. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
+5. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
    `valve-position-favorite`, `water-heater-operation-modes`,
    `humidifier-toggle`, `humidifier-modes`
-7. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
-8. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+6. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
+7. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
 
 ### P1.2 Markdown formatting — todo
@@ -130,6 +130,13 @@ one view per area, a tile per entity.
 `type: sidebar` falls back to masonry. Lay it out as a wide main column and a
 narrow side column (cards with `view_layout.position: sidebar`), one column
 when narrow.
+
+### P2.5 Registry changes while connected — todo
+Areas (area cards) and lights' favourite colours are read from the
+registries when hada connects. A change made in Home Assistant afterwards
+(an entity moved to another area, a favourite colour added) shows only after
+the next reconnect. Done: hada follows `entity_registry_updated` (and the
+area and device registry events for areas) and reads what changed again.
 
 ## P3: looks, custom cards and the rest
 

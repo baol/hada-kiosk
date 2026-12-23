@@ -73,6 +73,8 @@ pub struct App {
     statistics: crate::graph::StatisticsStore,
     /// Areas of the area cards (from the registries).
     areas: std::collections::HashMap<String, hada_core::area::Area>,
+    /// Lights' favourite colours, from their registry entries.
+    favorites: hada_core::favorites::FavoriteColors,
     /// Moves the graphs' time axes on.
     graph_timer: slint::Timer,
     /// Fetches new frames for cameras in picture cards.
@@ -173,6 +175,7 @@ impl App {
             history: std::collections::HashMap::new(),
             statistics: std::collections::HashMap::new(),
             areas: std::collections::HashMap::new(),
+            favorites: Default::default(),
             graph_timer: slint::Timer::default(),
             camera_timer: slint::Timer::default(),
             map_requested: std::collections::HashMap::new(),
@@ -192,6 +195,9 @@ impl App {
             });
         ui.global::<Actions>().on_open_select(|entity_id, list| {
             with_app(|app| app.open_select(entity_id.as_str(), ModeList::from_index(list)));
+        });
+        ui.global::<Actions>().on_set_favorite(|entity_id, index| {
+            with_app(|app| app.set_favorite(entity_id.as_str(), index));
         });
         ui.global::<Actions>()
             .on_set_mode(|entity_id, list, value| {
@@ -311,6 +317,12 @@ impl App {
                             });
                         }
                     }
+                }
+            }
+            HaEvent::LightFavorites(f) => {
+                if f != self.favorites {
+                    self.favorites = f;
+                    self.rebuild();
                 }
             }
             HaEvent::Areas(list) => {
@@ -510,6 +522,7 @@ impl App {
                 history: &self.history,
                 statistics: &self.statistics,
                 areas: &self.areas,
+                favorites: &self.favorites,
             },
             self.content_width,
         );
@@ -788,6 +801,20 @@ impl App {
         })
     }
 
+    /// A favourite colour tapped: the light's own, or HA's defaults.
+    fn set_favorite(&mut self, entity_id: &str, index: i32) {
+        let colors =
+            hada_core::favorites::colors_for(&self.favorites, entity_id, self.store.get(entity_id));
+        let Some(c) = usize::try_from(index).ok().and_then(|i| colors.get(i)) else {
+            return;
+        };
+        let ea = EntityAction::new(entity_id, Action::SetLightColor(c.clone()));
+        if let Some(call) = ea.to_service_call() {
+            self.mark_pending(&ea.entity_id);
+            self.send(call);
+        }
+    }
+
     /// A mode chosen in the picker or with a mode button.
     fn set_mode(&mut self, entity_id: &str, list: ModeList, value: &str) {
         let ea = EntityAction::new(entity_id, Action::SetMode(list, value.to_string()));
@@ -956,6 +983,7 @@ impl App {
                             &self.icons,
                             self.translations.as_ref(),
                         );
+                        build_ui::fill_favorites(&mut f, entity, st, &self.favorites);
                         model.set_row_data(*index, f);
                     }
                 }

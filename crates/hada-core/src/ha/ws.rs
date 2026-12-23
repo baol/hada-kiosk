@@ -104,6 +104,8 @@ pub enum HaEvent {
     },
     /// The areas shown by area cards, with their entities (sent before the states).
     Areas(Vec<crate::area::Area>),
+    /// The favourite colours of the lights whose tiles show them.
+    LightFavorites(crate::favorites::FavoriteColors),
     /// State history of the history graphs' entities (replaces what came before).
     History {
         series: HashMap<String, crate::history::StateHistory>,
@@ -604,6 +606,26 @@ where
                 }
             }
             emit(HaEvent::Areas(areas));
+        }
+    }
+
+    // --- light favourites (best effort; non-admin users may read entries) --
+    let lights = dashboard.favorite_color_lights();
+    if !lights.is_empty() {
+        match conn
+            .request(
+                "config/entity_registry/get_entries",
+                json!({ "entity_ids": lights }),
+            )
+            .await
+        {
+            Ok(v) => {
+                let v = decode::<Value>(v.as_deref()).unwrap_or(Value::Null);
+                emit(HaEvent::LightFavorites(
+                    crate::favorites::from_registry_entries(&v),
+                ));
+            }
+            Err(e) => tracing::warn!("config/entity_registry/get_entries failed: {e}"),
         }
     }
 

@@ -465,10 +465,12 @@ views:
               - type: light-color
                 controls: hue_saturation
               - type: light-effect
+              - type: light-color-favorites
           - type: tile
             entity: light.hall_bulb
             features:
               - type: light-color-temp
+              - type: light-color-favorites
               - type: light-color
               - type: light-effect
 title: Demo
