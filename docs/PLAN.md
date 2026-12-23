@@ -20,16 +20,19 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Missing tile features — partial
+### P1.1 Missing tile features — partial (design for groups 1–2 in [design/light-media-features.md](design/light-media-features.md))
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed, numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
 swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
-modes to show) and target humidity. Mode lists reuse `ModeList` and the option
-list; a new list of modes (fan presets, water heater, humidifier) is another
-`ModeList`. Missing, in groups; each group is one PR, the first group first:
-1. Light: `light-color-temp`, `light-color`, `light-color-favorites`,
-   `light-effect`
+modes to show), target humidity, light colour temperature, light colour
+(`controls: hue`, `saturation`, `hue_saturation`) and light effect. Mode lists
+reuse `ModeList` and the option list; a new list of modes (fan presets, water
+heater, humidifier, media source) is another `ModeList`. Colour sliders use
+`GradientSlider`. Missing, in groups; each group is one PR, the first group
+first:
+1. Light: `light-color-favorites` (the light's favourites from its entity
+   registry entry, else HA's defaults)
 2. Media player: `media-player-playback`, `media-player-source`,
    `media-player-sound-mode`, `media-player-volume-buttons`
 3. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,

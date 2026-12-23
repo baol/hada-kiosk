@@ -1,5 +1,6 @@
 import "../../assets/materialdesignicons-webfont.ttf";
 import { Theme } from "../theme.slint";
+import { Track } from "../types.slint";
 
 // A Material Design Icons glyph.
 export component Icon inherits Text {
@@ -171,6 +172,102 @@ export component ValueSlider {
         }
     }
     ta := TouchArea {
+        enabled: root.enabled;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                root.dragging = true;
+                root.drag-value = root.value-at(self.mouse-x);
+            } else if (e.kind == PointerEventKind.up) {
+                if (root.dragging) {
+                    root.dragging = false;
+                    root.changed(root.drag-value);
+                }
+            } else if (e.kind == PointerEventKind.cancel) {
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if (root.dragging) { root.drag-value = root.value-at(self.mouse-x); }
+        }
+    }
+}
+
+export global Tracks {
+    pure public function brush(t: Track) -> brush {
+        if (t.hue) {
+            return @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+        }
+        return @linear-gradient(90deg, t.c0 0%, t.c1 25%, t.c2 50%, t.c3 75%, t.c4 100%);
+    }
+}
+
+// A slider on a gradient track with a white thumb (HA's light colour
+// temperature, hue and saturation). Reports the value on release only.
+export component GradientSlider {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <Track> track;
+    in property <bool> enabled: true;
+    // The value and this unit on the track ("3200 K"); empty: none.
+    in property <string> unit;
+    // The colour around the slider: the software renderer draws gradients
+    // without rounded corners, so a frame of it rounds them.
+    in property <color> surround: Theme.card;
+    callback changed(float);
+    height: 48px;
+    min-width: 120px;
+    horizontal-stretch: 1;
+    private property <bool> dragging;
+    private property <float> drag-value;
+    property <float> shown: root.dragging ? root.drag-value : root.value;
+    property <float> frac: root.maximum > root.minimum ? clamp((root.shown - root.minimum) / (root.maximum - root.minimum), 0, 1) : 0;
+    // A value below the range: unknown (a light in colour mode has no temperature).
+    property <bool> known: root.dragging || root.value >= root.minimum;
+
+    function value-at(x: length) -> float {
+        let v = root.minimum + clamp(x / root.width, 0, 1) * (root.maximum - root.minimum);
+        if (root.step <= 0) { return v; }
+        return clamp(root.minimum + round((v - root.minimum) / root.step) * root.step, root.minimum, root.maximum);
+    }
+
+    Rectangle {
+        y: 6px;
+        height: 36px;
+        border-radius: 10px;
+        background: Tracks.brush(root.track);
+        opacity: root.enabled ? 1 : 0.4;
+        Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: 14px;
+            border-width: 4px;
+            border-color: root.surround;
+        }
+        // The thumb stays inside the track at both ends.
+        if root.known: Rectangle {
+            x: 6px + (parent.width - 18px) * root.frac;
+            y: 5px;
+            width: 6px;
+            height: parent.height - 10px;
+            border-radius: 3px;
+            background: #ffffff;
+            drop-shadow-blur: 3px;
+            drop-shadow-color: #00000099;
+        }
+        if root.unit != "" && root.known: Text {
+            text: round(root.shown) + root.unit;
+            color: #1b1f27;
+            font-size: Theme.font-s;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    TouchArea {
         enabled: root.enabled;
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) {

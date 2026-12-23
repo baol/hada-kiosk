@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
+import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
 import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, GraphPlot } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
@@ -44,6 +44,9 @@ export global Actions {
         else if (kind == SliderKind.temperature) { self.action(entity-id, ActionKind.set-temperature, value, card-id); }
         else if (kind == SliderKind.volume) { self.action(entity-id, ActionKind.set-volume, value, card-id); }
         else if (kind == SliderKind.humidity) { self.action(entity-id, ActionKind.set-humidity, value, card-id); }
+        else if (kind == SliderKind.color-temp) { self.action(entity-id, ActionKind.set-color-temp, value, card-id); }
+        else if (kind == SliderKind.hue) { self.action(entity-id, ActionKind.set-hue, value, card-id); }
+        else if (kind == SliderKind.saturation) { self.action(entity-id, ActionKind.set-saturation, value, card-id); }
         else { self.action(entity-id, ActionKind.set-number, value, card-id); }
     }
 }
@@ -196,6 +199,10 @@ export component EntityRow {
 component FeatureRow {
     in property <FeatureData> feature;
     in property <int> card-id;
+    // hue-saturation: the saturation is the large slider (after a tap on the swatch).
+    property <bool> saturation-first;
+    property <bool> gradient: root.feature.slider-kind == SliderKind.color-temp
+        || root.feature.slider-kind == SliderKind.hue || root.feature.slider-kind == SliderKind.saturation;
     HorizontalLayout {
         spacing: 8px;
         if root.feature.kind == ControlKind.toggle: ToggleBar {
@@ -204,7 +211,49 @@ component FeatureRow {
             enabled: root.feature.available;
             toggled => { Actions.action(root.feature.entity-id, ActionKind.toggle, 0, root.card-id); }
         }
-        if root.feature.kind == ControlKind.slider: ValueSlider {
+        if root.feature.kind == ControlKind.slider && root.gradient: GradientSlider {
+            value: root.feature.value;
+            minimum: root.feature.min;
+            maximum: root.feature.max;
+            step: root.feature.step;
+            track: root.feature.track;
+            enabled: root.feature.available;
+            unit: root.feature.slider-kind == SliderKind.color-temp ? root.feature.unit : "";
+            changed(v) => { Actions.slider(root.feature.entity-id, root.feature.slider-kind, v, root.card-id); }
+        }
+        if root.feature.kind == ControlKind.hue-saturation: HorizontalLayout {
+            spacing: 6px;
+            GradientSlider {
+                value: root.saturation-first ? root.feature.value2 : root.feature.value;
+                maximum: root.saturation-first ? 100 : 360;
+                track: root.saturation-first ? root.feature.track2 : root.feature.track;
+                enabled: root.feature.available;
+                changed(v) => {
+                    Actions.slider(root.feature.entity-id, root.saturation-first ? SliderKind.saturation : SliderKind.hue, v, root.card-id);
+                }
+            }
+            // The other control's track as a swatch: a tap swaps the two.
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    background: Tracks.brush(root.saturation-first ? root.feature.track : root.feature.track2);
+                    // Rounded by a frame of the card's colour (gradients have square corners).
+                    Rectangle {
+                        x: -4px;
+                        y: -4px;
+                        width: parent.width + 8px;
+                        height: parent.height + 8px;
+                        border-radius: 14px;
+                        border-width: 4px;
+                        border-color: Theme.card;
+                    }
+                    TouchArea { clicked => { root.saturation-first = !root.saturation-first; } }
+                }
+            }
+        }
+        if root.feature.kind == ControlKind.slider && !root.gradient: ValueSlider {
             value: root.feature.value;
             minimum: root.feature.min;
             maximum: root.feature.max;
@@ -244,6 +293,8 @@ component FeatureRow {
         if root.feature.kind == ControlKind.select: SelectChip {
             text: root.feature.label;
             wide: true;
+            // As tall as the other feature rows, however tall the tile.
+            max-height: 48px;
             enabled: root.feature.available;
             pending: root.feature.pending;
             clicked => { Actions.open-select(root.feature.entity-id, root.feature.mode-list); }

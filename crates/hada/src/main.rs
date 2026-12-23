@@ -90,7 +90,7 @@ struct Cli {
     #[arg(long, hide = true)]
     artwork: Vec<String>,
     /// --screenshot: show the option list of this select, as if it had been tapped;
-    /// `climate.x:preset` (hvac, preset, fan, swing, swing_horizontal) for a climate mode list
+    /// `climate.x:preset` (hvac, preset, fan, swing, swing_horizontal) or `light.x:effect` for a mode list
     #[arg(long, hide = true)]
     open_select: Option<String>,
     /// --screenshot: images standing in for cover-wall covers (each URL gets one of them)
@@ -431,6 +431,7 @@ fn screenshot(
                     "fan" => ModeList::Fan,
                     "swing" => ModeList::Swing,
                     "swing_horizontal" => ModeList::SwingHorizontal,
+                    "effect" => ModeList::Effect,
                     other => bail!("--open-select: unknown mode list {other}"),
                 },
             ),

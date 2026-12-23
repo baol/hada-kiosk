@@ -796,6 +796,23 @@ pub fn feature(f: &FeatureConfig) -> Feature {
             ModeStyle::Dropdown,
         ),
         "target-humidity" => Feature::TargetHumidity,
+        "light-color-temp" => Feature::LightColorTemp,
+        "light-color" => Feature::LightColor {
+            controls: match f.extra.get("controls").and_then(|v| v.as_str()) {
+                Some("saturation") => ColorControls::Saturation,
+                Some("hue_saturation") => ColorControls::HueSaturation,
+                _ => ColorControls::Hue,
+            },
+        },
+        // Always a dropdown in HA; `effects:` filters and orders the list.
+        "light-effect" => match modes(f, ModeList::Effect, "effects", ModeStyle::Dropdown) {
+            Feature::Modes { list, only, .. } => Feature::Modes {
+                list,
+                style: ModeStyle::Dropdown,
+                only,
+            },
+            other => other,
+        },
         "button" => Feature::Button {
             action_name: f.action_name.clone(),
         },
@@ -1554,6 +1571,39 @@ views:
         assert_eq!(of("light-brightness"), Feature::LightBrightness);
         assert_eq!(of("select-options"), Feature::SelectOptions);
         assert_eq!(of("target-humidity"), Feature::TargetHumidity);
+        assert_eq!(of("light-color-temp"), Feature::LightColorTemp);
+        let with = |v: serde_json::Value| {
+            feature(&serde_json::from_value::<crate::lovelace::FeatureConfig>(v).unwrap())
+        };
+        assert_eq!(
+            of("light-color"),
+            Feature::LightColor {
+                controls: ColorControls::Hue
+            }
+        );
+        assert_eq!(
+            with(serde_json::json!({"type": "light-color", "controls": "hue_saturation"})),
+            Feature::LightColor {
+                controls: ColorControls::HueSaturation
+            }
+        );
+        assert_eq!(
+            with(serde_json::json!({"type": "light-color", "controls": "saturation"})),
+            Feature::LightColor {
+                controls: ColorControls::Saturation
+            }
+        );
+        // Effects are always a dropdown; `effects:` picks and orders them.
+        assert_eq!(
+            with(
+                serde_json::json!({"type": "light-effect", "style": "icons", "effects": ["b", "a"]})
+            ),
+            Feature::Modes {
+                list: ModeList::Effect,
+                style: ModeStyle::Dropdown,
+                only: vec!["b".into(), "a".into()]
+            }
+        );
         // As in HA: hvac modes default to icons, the others to a dropdown.
         assert_eq!(
             of("climate-hvac-modes"),
@@ -1723,7 +1773,7 @@ views:
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 77, "{ids:?}");
+        assert_eq!(ids.len(), 79, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);
