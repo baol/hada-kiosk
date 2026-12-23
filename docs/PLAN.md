@@ -17,11 +17,13 @@ them.
 ### P1.1 `navigate` actions and subviews — todo
 A `navigate` tap, hold or double-tap action is parsed (`ActionSpec::Navigate`)
 but never run, so buttons and tiles that switch views do nothing. Subviews
-(`subview: true`) have no way in and no back button.
+(`subview: true`) are listed in the view bar like any other view, which HA
+does not do, and have no back button.
 - Run `navigation_path` when it names a view of the current dashboard
   (`/<dashboard>/<view path>` or `<view path>`, with or without `#anchor`).
-- Subviews: left out of the view bar, shown with a back arrow that goes to
-  `back_path` or the previous view.
+- Subviews: left out of the view bar. On one, the bar shows its title and a
+  back arrow (no icon), as HA does; back goes to `back_path`, or else to the
+  previous view.
 - A path to another dashboard: log it and do nothing (for now).
 - Done when: a button with `navigate` opens its view, and a subview opens and
   goes back, in a `--screenshot` test and in the app.
