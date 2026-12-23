@@ -372,10 +372,65 @@ pub enum Feature {
     MediaPlayerVolumeSlider,
     /// `select-options`: the current option; a tap lists the others.
     SelectOptions,
+    /// `climate-hvac-modes`, `climate-preset-modes`, `climate-fan-modes`,
+    /// `climate-swing-modes`, `climate-swing-horizontal-modes`: the entity's
+    /// modes as buttons or as the current one with a list. `only`: the modes
+    /// the card names, in its order (empty: all the entity has).
+    Modes {
+        list: ModeList,
+        style: ModeStyle,
+        only: Vec<String>,
+    },
+    /// `target-humidity`: a slider on a climate entity's target humidity.
+    TargetHumidity,
     Button {
         action_name: Option<String>,
     },
     Unknown(String),
+}
+
+/// A list of modes an entity picks one from: a select's options, or one of a
+/// climate entity's mode lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ModeList {
+    Select,
+    Hvac,
+    Preset,
+    Fan,
+    Swing,
+    SwingHorizontal,
+}
+
+impl ModeList {
+    const ALL: [ModeList; 6] = [
+        ModeList::Select,
+        ModeList::Hvac,
+        ModeList::Preset,
+        ModeList::Fan,
+        ModeList::Swing,
+        ModeList::SwingHorizontal,
+    ];
+
+    /// A small number for the UI, and back.
+    pub fn index(self) -> i32 {
+        Self::ALL.iter().position(|l| *l == self).unwrap_or(0) as i32
+    }
+
+    pub fn from_index(i: i32) -> ModeList {
+        usize::try_from(i)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or(ModeList::Select)
+    }
+}
+
+/// How a mode feature shows its modes (`style:`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModeStyle {
+    /// A button per mode, the current one highlighted.
+    Icons,
+    /// The current mode; a tap lists them all.
+    Dropdown,
 }
 
 /// A resolved `tap_action`-style action.

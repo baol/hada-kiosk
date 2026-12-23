@@ -1,7 +1,7 @@
 //! Per-domain presentation and control rules (what the HA frontend does in
 //! `common/entity/*` and the tile/entities card code), kept as pure functions.
 
-use crate::model::Feature;
+use crate::model::{Feature, ModeList, ModeStyle};
 use crate::state::EntityState;
 use crate::timefmt;
 use crate::translations::Translations;
@@ -325,8 +325,11 @@ pub enum Control {
     Press,
     Run,
     Install,
-    /// Pick one of the entity's `options` (select / input_select).
+    /// Pick one of the entity's `options` (select / input_select), or of a
+    /// climate mode list, from the option list.
     Select,
+    /// A button per mode, the current one highlighted.
+    ModeButtons,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -351,6 +354,8 @@ pub enum SliderKind {
     Temperature,
     /// Media player volume, 0–100 %.
     Volume,
+    /// A climate entity's target humidity, %.
+    Humidity,
 }
 
 /// The one control shown at the right of an `entities` row / glance tap.
@@ -383,7 +388,55 @@ pub fn is_select(domain: &str) -> bool {
 
 /// The options a select or input_select offers, in order.
 pub fn select_options(st: &EntityState) -> Vec<String> {
-    match st.attributes.get("options") {
+    mode_options(st, ModeList::Select)
+}
+
+impl ModeList {
+    /// The attribute listing the modes.
+    pub fn options_attr(self) -> &'static str {
+        match self {
+            ModeList::Select => "options",
+            ModeList::Hvac => "hvac_modes",
+            ModeList::Preset => "preset_modes",
+            ModeList::Fan => "fan_modes",
+            ModeList::Swing => "swing_modes",
+            ModeList::SwingHorizontal => "swing_horizontal_modes",
+        }
+    }
+
+    /// The attribute holding the current mode; `None`: it is the state.
+    pub fn current_attr(self) -> Option<&'static str> {
+        match self {
+            ModeList::Select | ModeList::Hvac => None,
+            ModeList::Preset => Some("preset_mode"),
+            ModeList::Fan => Some("fan_mode"),
+            ModeList::Swing => Some("swing_mode"),
+            ModeList::SwingHorizontal => Some("swing_horizontal_mode"),
+        }
+    }
+}
+
+/// The current mode of a list (the state for a select or the hvac mode).
+pub fn mode_current(st: &EntityState, list: ModeList) -> Option<&str> {
+    match list.current_attr() {
+        None => Some(st.state.as_str()),
+        Some(a) => st.attr_str(a),
+    }
+}
+
+/// The modes to offer: the entity's, or those of `only` it has, in that order.
+pub fn offered_modes(st: &EntityState, list: ModeList, only: &[String]) -> Vec<String> {
+    let all = mode_options(st, list);
+    if only.is_empty() {
+        all
+    } else {
+        only.iter().filter(|m| all.contains(m)).cloned().collect()
+    }
+}
+
+/// The modes an entity lists for `list`, in order.
+pub fn mode_options(st: &EntityState, list: ModeList) -> Vec<String> {
+    match st.attributes.get(list.options_attr()) {
         Some(serde_json::Value::Array(a)) => a
             .iter()
             .filter_map(|v| match v {
@@ -507,6 +560,34 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
         },
         Feature::SelectOptions => match domain {
             "select" | "input_select" => Control::Select,
+            _ => Control::None,
+        },
+        // As in HA: nothing when the entity has none of the modes.
+        Feature::Modes { list, style, only } => match st {
+            Some(s) if domain == "climate" && !offered_modes(s, *list, only).is_empty() => {
+                match style {
+                    ModeStyle::Icons => Control::ModeButtons,
+                    ModeStyle::Dropdown => Control::Select,
+                }
+            }
+            _ => Control::None,
+        },
+        // TARGET_HUMIDITY (4) in supported_features.
+        Feature::TargetHumidity => match st {
+            Some(s)
+                if domain == "climate"
+                    && s.attr_f64("supported_features").unwrap_or(0.0) as u64 & 4 != 0 =>
+            {
+                Control::Slider(SliderSpec {
+                    kind: SliderKind::Humidity,
+                    min: s.attr_f64("min_humidity").unwrap_or(30.0),
+                    max: s.attr_f64("max_humidity").unwrap_or(99.0),
+                    step: 1.0,
+                    value: s.attr_f64("humidity").unwrap_or(50.0),
+                    // Not "%" (the position in the range): the humidity itself.
+                    unit: " %".into(),
+                })
+            }
             _ => Control::None,
         },
         Feature::Unknown(_) => Control::None,

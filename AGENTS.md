@@ -16,9 +16,10 @@ Picking up work:
 - Keep to the item's scope. Something else found on the way is a new item in
   the plan, not part of the PR.
 - Never pick up anything under "Out of scope". hada opens no windows or
-  popups on a tap, except the two the plan names (the confirmation prompt and
-  the QR code for links); an item that turns out to need another is a
-  question for the maintainer, not something to build.
+  popups on a tap, except the three the plan names (the option list of a
+  select or mode dropdown, the confirmation prompt and the QR code for
+  links); an item that turns out to need another is a question for the
+  maintainer, not something to build.
 - The plan is about anyone's dashboards: rank by how widely a card, feature
   or option is used, not by one installation.
 
@@ -37,6 +38,9 @@ Updating it, in the same PR as the feature (never in a later one):
 - A change to how something is drawn: render it with `--screenshot` (see
   `scripts/screenshots.sh`) and look at the image. Long views and walls: also
   scrolled far down (`--scroll`).
+- The state store keeps only the attributes listed in `KEPT_ATTRIBUTES`
+  (`crates/hada-core/src/state.rs`): a feature reading a new attribute adds it
+  there, or it never arrives (the UI shows nothing, with no error).
 - The software renderer clips to plain rectangles (a clip's radius is
   ignored) and keeps rounded rectangles' clipping in 16 bits: no
   `border-radius` on anything that can grow taller than about 20000 px.

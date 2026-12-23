@@ -6,7 +6,8 @@ order of priority: first what common dashboards show wrong or cannot use, then
 the less common cards and options, then looks and custom cards. Within a
 group, the most widely used comes first.
 
-hada opens no windows on a tap, with two exceptions decided for a kiosk: the
+hada opens no windows on a tap, with three exceptions decided for a kiosk:
+the option list of a select or a mode dropdown (as HA's dropdowns), the
 confirmation prompt (P1.5) and the QR code for links (P3.3). Anything else
 that would need one is out of scope (end of this file).
 
@@ -19,28 +20,29 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Missing tile features — doing (feat/climate-tile-features: group 1)
+### P1.1 Missing tile features — partial
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed, numeric input, target temperature, update actions,
-media volume slider, select options, button. Missing, in groups; each group
-is one PR, the first group first:
-1. Climate: `climate-hvac-modes`, `climate-preset-modes`, `climate-fan-modes`,
-   `climate-swing-modes`, `climate-swing-horizontal-modes`, `target-humidity`
-2. Light: `light-color-temp`, `light-color`, `light-color-favorites`,
+media volume slider, select options, button, the climate hvac / preset / fan /
+swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
+modes to show) and target humidity. Mode lists reuse `ModeList` and the option
+list; a new list of modes (fan presets, water heater, humidifier) is another
+`ModeList`. Missing, in groups; each group is one PR, the first group first:
+1. Light: `light-color-temp`, `light-color`, `light-color-favorites`,
    `light-effect`
-3. Media player: `media-player-playback`, `media-player-source`,
+2. Media player: `media-player-playback`, `media-player-source`,
    `media-player-sound-mode`, `media-player-volume-buttons`
-4. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
+3. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
    `cover-position-favorite`, `cover-tilt-favorite`
-5. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
+4. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
    P1.5 when the card asks for confirmation)
-6. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
+5. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
    `lawn-mower-commands`
-7. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
+6. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
    `valve-position-favorite`, `water-heater-operation-modes`,
    `humidifier-toggle`, `humidifier-modes`
-8. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
-9. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+7. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
+8. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
 
 ### P1.2 Markdown formatting — todo

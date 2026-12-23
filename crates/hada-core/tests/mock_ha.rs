@@ -92,7 +92,7 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                 let ids = m["entity_ids"].as_array().unwrap();
                 assert_eq!(
                     ids.len(),
-                    77,
+                    78,
                     "subscribes exactly to the dashboard's entities and its areas'"
                 );
                 assert!(ids.contains(&json!("sensor.kitchen_humidity")));

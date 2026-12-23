@@ -198,19 +198,22 @@ export component IconButton {
     in property <bool> enabled: true;
     in property <bool> accent;
     in property <bool> compact;
+    // The current choice of a row of buttons (a mode): tinted.
+    in property <bool> selected;
     callback clicked();
     min-height: 44px;
     min-width: root.compact ? 48px : 72px;
     horizontal-stretch: root.compact ? 0 : 1;
     Rectangle {
         border-radius: 10px;
-        background: ta.pressed ? Theme.pressed : Theme.card-raised;
+        background: ta.pressed ? Theme.pressed : (root.selected ? Theme.primary.with-alpha(0.25) : Theme.card-raised);
         opacity: root.enabled ? 1 : 0.4;
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
-            padding-left: 10px;
-            padding-right: 10px;
+            // Compact buttons can shrink below 48px (a row of modes in a tile).
+            padding-left: root.compact ? 4px : 10px;
+            padding-right: root.compact ? 4px : 10px;
             if root.glyph != "": Icon {
                 glyph: root.glyph;
                 size: 22px;

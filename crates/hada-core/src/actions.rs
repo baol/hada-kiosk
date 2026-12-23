@@ -42,6 +42,12 @@ pub enum Action {
     VolumeMute(bool),
     /// `select.select_option` / `input_select.select_option`.
     SelectOption(String),
+    /// A mode from one of the lists: a select's option, or
+    /// `climate.set_hvac_mode` / `set_preset_mode` / `set_fan_mode` /
+    /// `set_swing_mode` / `set_swing_horizontal_mode`.
+    SetMode(crate::model::ModeList, String),
+    /// `climate.set_humidity`, in %.
+    SetHumidity(f64),
     /// Explicit `perform-action` from the dashboard config.
     Perform {
         domain: String,
@@ -204,6 +210,33 @@ impl EntityAction {
                 }
                 _ => return None,
             },
+            Action::SetMode(crate::model::ModeList::Select, option) => {
+                return EntityAction::new(id, Action::SelectOption(option.clone()))
+                    .to_service_call()
+            }
+            Action::SetMode(list, mode) => {
+                use crate::model::ModeList;
+                let (service, field) = match list {
+                    ModeList::Hvac => ("set_hvac_mode", "hvac_mode"),
+                    ModeList::Preset => ("set_preset_mode", "preset_mode"),
+                    ModeList::Fan => ("set_fan_mode", "fan_mode"),
+                    ModeList::Swing => ("set_swing_mode", "swing_mode"),
+                    ModeList::SwingHorizontal => {
+                        ("set_swing_horizontal_mode", "swing_horizontal_mode")
+                    }
+                    ModeList::Select => unreachable!("handled above"),
+                };
+                if domain != "climate" {
+                    return None;
+                }
+                ServiceCall::new("climate", service, id).with(field, json!(mode))
+            }
+            Action::SetHumidity(h) => {
+                if domain != "climate" {
+                    return None;
+                }
+                ServiceCall::new("climate", "set_humidity", id).with("humidity", json!(h.round()))
+            }
             Action::Perform {
                 domain,
                 service,
@@ -314,6 +347,43 @@ mod tests {
         );
         let c = call("lock.x", Action::TurnOn);
         assert_eq!(c.domain, "homeassistant");
+    }
+
+    #[test]
+    fn climate_modes_and_humidity() {
+        use crate::model::ModeList;
+        for (list, service, field) in [
+            (ModeList::Hvac, "set_hvac_mode", "hvac_mode"),
+            (ModeList::Preset, "set_preset_mode", "preset_mode"),
+            (ModeList::Fan, "set_fan_mode", "fan_mode"),
+            (ModeList::Swing, "set_swing_mode", "swing_mode"),
+            (
+                ModeList::SwingHorizontal,
+                "set_swing_horizontal_mode",
+                "swing_horizontal_mode",
+            ),
+        ] {
+            let c = call("climate.ac", Action::SetMode(list, "eco".into()));
+            assert_eq!(
+                (c.domain.as_str(), c.service.as_str()),
+                ("climate", service)
+            );
+            assert_eq!(c.service_data.get(field), Some(&json!("eco")));
+        }
+        // A select's option goes through select_option.
+        let c = call("select.x", Action::SetMode(ModeList::Select, "b".into()));
+        assert_eq!(
+            (c.service.as_str(), c.service_data.get("option")),
+            ("select_option", Some(&json!("b")))
+        );
+        assert!(
+            EntityAction::new("light.l", Action::SetMode(ModeList::Fan, "x".into()))
+                .to_service_call()
+                .is_none()
+        );
+        let c = call("climate.ac", Action::SetHumidity(44.6));
+        assert_eq!(c.service, "set_humidity");
+        assert_eq!(c.service_data.get("humidity"), Some(&json!(45.0)));
     }
 
     #[test]

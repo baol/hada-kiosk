@@ -89,7 +89,8 @@ struct Cli {
     /// --screenshot: album art for a media player, as `media_player.x=cover.png` (repeatable)
     #[arg(long, hide = true)]
     artwork: Vec<String>,
-    /// --screenshot: show the option list of this select, as if it had been tapped
+    /// --screenshot: show the option list of this select, as if it had been tapped;
+    /// `climate.x:preset` (hvac, preset, fan, swing, swing_horizontal) for a climate mode list
     #[arg(long, hide = true)]
     open_select: Option<String>,
     /// --screenshot: images standing in for cover-wall covers (each URL gets one of them)
@@ -418,8 +419,23 @@ fn screenshot(
             }
         }
     }
-    if let Some(id) = open_select {
-        app.borrow_mut().open_select(id);
+    if let Some(spec) = open_select {
+        use hada_core::model::ModeList;
+        let (id, list) = match spec.split_once(':') {
+            None => (spec, ModeList::Select),
+            Some((id, l)) => (
+                id,
+                match l {
+                    "hvac" => ModeList::Hvac,
+                    "preset" => ModeList::Preset,
+                    "fan" => ModeList::Fan,
+                    "swing" => ModeList::Swing,
+                    "swing_horizontal" => ModeList::SwingHorizontal,
+                    other => bail!("--open-select: unknown mode list {other}"),
+                },
+            ),
+        };
+        app.borrow_mut().open_select(id, list);
     }
     // Cover walls ask for the covers on screen once drawn: answer from --covers.
     // Drawn once at the top and once scrolled, as a scroll on the device would.

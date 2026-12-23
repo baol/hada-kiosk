@@ -2,14 +2,14 @@
 // (Slint structs cannot contain themselves), so a grid card holds `LeafCard`
 // children and nested grids are not representable (they become placeholders).
 
-export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select }
+export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select, mode-buttons }
 
 // Slider semantics (what the float means) – mirrors hada_core::domain::SliderKind.
-export enum SliderKind { brightness-pct, fan-percentage, cover-position, cover-tilt, number, temperature, volume }
+export enum SliderKind { brightness-pct, fan-percentage, cover-position, cover-tilt, number, temperature, volume, humidity }
 
 export enum ActionKind {
     toggle, turn-on, turn-off,
-    set-brightness, set-fan, set-cover-position, set-cover-tilt, set-number, set-temperature,
+    set-brightness, set-fan, set-cover-position, set-cover-tilt, set-number, set-temperature, set-humidity,
     open, close, stop, press, run, install, header-toggle, row-action,
     media-play-pause, media-previous, media-next, set-volume, mute
 }
@@ -41,6 +41,14 @@ export struct RowData {
     tappable: bool,         // badge: a tap runs its action
 }
 
+// One mode of a mode feature shown as buttons (`style: icons`).
+export struct ModeButton {
+    glyph: string,
+    label: string,
+    value: string,
+    selected: bool,
+}
+
 export struct FeatureData {
     entity-id: string,
     kind: ControlKind,
@@ -57,6 +65,10 @@ export struct FeatureData {
     // media-player-volume-slider: mute button next to the slider
     can-mute: bool,
     muted: bool,
+    // Mode features: the list (hada_core::model::ModeList::index) and, with
+    // `style: icons`, a button per mode.
+    mode-list: int,
+    buttons: [ModeButton],
 }
 
 // A person (or tracker) on a map card, or a zone (radius > 0).
