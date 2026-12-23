@@ -65,6 +65,11 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "is_volume_muted",
     "source",
     "source_list",
+    // media player features
+    "sound_mode",
+    "sound_mode_list",
+    "shuffle",
+    "repeat",
     "entity_picture",
     "installed_version",
     "latest_version",
@@ -369,6 +374,16 @@ mod tests {
         let kept = prune_attributes(attrs.as_object().unwrap().clone());
         assert_eq!(kept.len(), 13);
         assert!(!kept.contains_key("not_needed"));
+    }
+
+    #[test]
+    fn media_attributes_are_kept() {
+        let attrs =
+            json!({"sound_mode": "a", "sound_mode_list": ["a"], "shuffle": true, "repeat": "off"});
+        assert_eq!(
+            prune_attributes(attrs.as_object().unwrap().clone()).len(),
+            4
+        );
     }
 
     #[test]

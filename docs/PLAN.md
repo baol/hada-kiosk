@@ -20,7 +20,7 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Missing tile features — partial, doing (feat/media-tile-features: group 1, media player; design in [design/light-media-features.md](design/light-media-features.md))
+### P1.1 Missing tile features — partial
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed, numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
@@ -28,24 +28,24 @@ swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
 modes to show), target humidity, light colour temperature, light colour
 (`controls: hue`, `saturation`, `hue_saturation`), light effect and light
 colour favourites (from the light's registry entry, else HA's defaults; read
-with `config/entity_registry/get_entries` at connect). Mode lists
+with `config/entity_registry/get_entries` at connect), media playback
+(HA's default row or `controls:`, dimmed or `hide_disabled_controls`),
+media source, sound mode and volume buttons. Mode lists
 reuse `ModeList` and the option list; a new list of modes (fan presets, water
-heater, humidifier, media source) is another `ModeList`. Colour sliders use
+heater, humidifier) is another `ModeList`. Colour sliders use
 `GradientSlider`. Missing, in groups; each group is one PR, the first group
 first:
-1. Media player: `media-player-playback`, `media-player-source`,
-   `media-player-sound-mode`, `media-player-volume-buttons`
-2. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
+1. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
    `cover-position-favorite`, `cover-tilt-favorite`
-3. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
+2. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
    P1.5 when the card asks for confirmation)
-4. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
+3. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
    `lawn-mower-commands`
-5. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
+4. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
    `valve-position-favorite`, `water-heater-operation-modes`,
    `humidifier-toggle`, `humidifier-modes`
-6. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
-7. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+5. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
+6. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
 
 ### P1.2 Markdown formatting — todo

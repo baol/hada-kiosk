@@ -473,4 +473,23 @@ views:
               - type: light-color-favorites
               - type: light-color
               - type: light-effect
+      - type: grid
+        cards:
+          - type: tile
+            entity: media_player.studio_speaker
+            features:
+              - type: media-player-playback
+              - type: media-player-playback
+                controls: [shuffle, media_previous_track, media_play_pause, media_next_track, repeat]
+              - type: media-player-source
+              - type: media-player-sound-mode
+              - type: media-player-volume-buttons
+          - type: tile
+            entity: media_player.bath_speaker
+            grid_options:
+              columns: 4
+            features:
+              - type: media-player-playback
+                controls: [power, media_previous_track, media_play_pause, media_next_track]
+              - type: media-player-volume-buttons
 title: Demo

@@ -334,6 +334,10 @@ pub enum Control {
     HueSaturation,
     /// A button per favourite colour of a light.
     ColorFavorites,
+    /// A media player's playback buttons (`crate::media::playback_buttons`).
+    Playback,
+    /// − volume + (`step`), and mute.
+    VolumeButtons(SliderSpec),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -412,6 +416,8 @@ impl ModeList {
             ModeList::Swing => "swing_modes",
             ModeList::SwingHorizontal => "swing_horizontal_modes",
             ModeList::Effect => "effect_list",
+            ModeList::Source => "source_list",
+            ModeList::SoundMode => "sound_mode_list",
         }
     }
 
@@ -419,8 +425,27 @@ impl ModeList {
     pub fn applies_to(self, domain: &str) -> bool {
         match self {
             ModeList::Select => matches!(domain, "select" | "input_select"),
-            ModeList::Effect => domain == "light",
-            _ => domain == "climate",
+            _ => domain == self.domain(),
+        }
+    }
+
+    /// The domain whose entities have the list (and its translations).
+    pub fn domain(self) -> &'static str {
+        match self {
+            ModeList::Select => "select",
+            ModeList::Effect => "light",
+            ModeList::Source | ModeList::SoundMode => "media_player",
+            _ => "climate",
+        }
+    }
+
+    /// The `supported_features` bit the list needs, if any.
+    fn feature_bit(self) -> u64 {
+        match self {
+            ModeList::Effect => 4,        // LightEntityFeature.EFFECT
+            ModeList::Source => 2048,     // MediaPlayerEntityFeature.SELECT_SOURCE
+            ModeList::SoundMode => 65536, // MediaPlayerEntityFeature.SELECT_SOUND_MODE
+            _ => 0,
         }
     }
 
@@ -433,6 +458,8 @@ impl ModeList {
             ModeList::Swing => Some("swing_mode"),
             ModeList::SwingHorizontal => Some("swing_horizontal_mode"),
             ModeList::Effect => Some("effect"),
+            ModeList::Source => Some("source"),
+            ModeList::SoundMode => Some("sound_mode"),
         }
     }
 }
@@ -587,8 +614,7 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
         Feature::Modes { list, style, only } => match st {
             Some(s)
                 if list.applies_to(domain)
-                    // A light's effects: EFFECT (4) in supported_features.
-                    && (*list != ModeList::Effect || supported(s) & 4 != 0)
+                    && supported(s) & list.feature_bit() == list.feature_bit()
                     && !offered_modes(s, *list, only).is_empty() =>
             {
                 match style {
@@ -638,6 +664,23 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                 ColorControls::Saturation => Control::Slider(saturation_slider(s)),
                 ColorControls::HueSaturation => Control::HueSaturation,
             },
+            _ => Control::None,
+        },
+        Feature::MediaPlayback { .. } => match st {
+            Some(_) if domain == "media_player" => Control::Playback,
+            _ => Control::None,
+        },
+        Feature::MediaVolumeButtons { step, .. } => match st {
+            Some(s) if domain == "media_player" && crate::media::MediaFeatures::of(s).volume => {
+                Control::VolumeButtons(SliderSpec {
+                    kind: SliderKind::Volume,
+                    min: 0.0,
+                    max: 100.0,
+                    step: f64::from((*step).max(1)),
+                    value: (s.attr_f64("volume_level").unwrap_or(0.0) * 100.0).round(),
+                    unit: " %".into(),
+                })
+            }
             _ => Control::None,
         },
         // The favourites themselves come from the registry (crate::favorites).
@@ -829,6 +872,68 @@ mod tests {
         assert_eq!(feature_control("light.l", &fav, None), Control::None);
         // Ranges default as in HA.
         assert_eq!(kelvin_range(&EntityState::new("on")), (2000.0, 6500.0));
+    }
+
+    #[test]
+    fn media_features_follow_supported_features() {
+        let player = |flags: u64| {
+            EntityState::new("on")
+                .with_attr("supported_features", json!(flags))
+                .with_attr("source_list", json!(["TV"]))
+                .with_attr("sound_mode_list", json!(["movie"]))
+                .with_attr("volume_level", json!(0.42))
+        };
+        let source = Feature::Modes {
+            list: ModeList::Source,
+            style: ModeStyle::Dropdown,
+            only: vec![],
+        };
+        let sound = Feature::Modes {
+            list: ModeList::SoundMode,
+            style: ModeStyle::Dropdown,
+            only: vec![],
+        };
+        let vol = Feature::MediaVolumeButtons {
+            step: 10,
+            show_mute: true,
+        };
+        assert_eq!(
+            feature_control("media_player.m", &source, Some(&player(2048))),
+            Control::Select
+        );
+        assert_eq!(
+            feature_control("media_player.m", &source, Some(&player(0))),
+            Control::None
+        );
+        assert_eq!(
+            feature_control("media_player.m", &sound, Some(&player(65536))),
+            Control::Select
+        );
+        let no_list = player(65536).with_attr("sound_mode_list", json!([]));
+        assert_eq!(
+            feature_control("media_player.m", &sound, Some(&no_list)),
+            Control::None
+        );
+        match feature_control("media_player.m", &vol, Some(&player(4))) {
+            Control::VolumeButtons(s) => assert_eq!((s.value, s.step), (42.0, 10.0)),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            feature_control("media_player.m", &vol, Some(&player(0))),
+            Control::None
+        );
+        let pb = Feature::MediaPlayback {
+            controls: None,
+            hide_disabled: false,
+        };
+        assert_eq!(
+            feature_control("media_player.m", &pb, Some(&player(0))),
+            Control::Playback
+        );
+        assert_eq!(
+            feature_control("light.l", &pb, Some(&player(0))),
+            Control::None
+        );
     }
 
     #[test]

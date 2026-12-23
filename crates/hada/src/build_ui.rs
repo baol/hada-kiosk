@@ -337,12 +337,7 @@ pub fn mode_label(
 /// The name of a mode list ("Preset"), translated when Home Assistant says so.
 pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> String {
     let attr = list.current_attr().unwrap_or("hvac_mode");
-    let domain = if list == ModeList::Effect {
-        "light"
-    } else {
-        "climate"
-    };
-    if let Some(t) = translations.and_then(|t| t.attribute_name(domain, attr)) {
+    if let Some(t) = translations.and_then(|t| t.attribute_name(list.domain(), attr)) {
         return t.to_string();
     }
     match list {
@@ -353,6 +348,8 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::Swing => "Swing mode",
         ModeList::SwingHorizontal => "Horizontal swing mode",
         ModeList::Effect => "Effect",
+        ModeList::Source => "Source",
+        ModeList::SoundMode => "Sound mode",
     }
     .into()
 }
@@ -2050,6 +2047,8 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::ModeButtons => ControlKind::ModeButtons,
         Control::HueSaturation => ControlKind::HueSaturation,
         Control::ColorFavorites => ControlKind::ColorFavorites,
+        Control::Playback => ControlKind::Playback,
+        Control::VolumeButtons(_) => ControlKind::VolumeButtons,
     }
 }
 
@@ -2217,12 +2216,62 @@ pub fn fill_feature(
                 label: mode_label(translations, domain, *list, m).into(),
                 value: m.as_str().into(),
                 selected: current == Some(m.as_str()),
+                ..Default::default()
             })
             .collect();
         f.buttons = ModelRc::new(VecModel::from(buttons));
     }
     if let Feature::Button { action_name } = feature {
         f.label = action_name.as_deref().unwrap_or("").into();
+    }
+    if let (Control::VolumeButtons(sl), Feature::MediaVolumeButtons { show_mute, .. }) =
+        (&control, feature)
+    {
+        f.value = sl.value as f32;
+        f.step = sl.step as f32;
+        f.available = st.is_some_and(hada_core::media::is_powered);
+        f.can_mute = *show_mute && st.is_some_and(|s| hada_core::media::MediaFeatures::of(s).mute);
+        f.muted = st
+            .and_then(|s| s.attr_bool("is_volume_muted"))
+            .unwrap_or(false);
+    }
+    if let (
+        Control::Playback,
+        Feature::MediaPlayback {
+            controls,
+            hide_disabled,
+        },
+        Some(s),
+    ) = (&control, feature, st)
+    {
+        let all = hada_core::media::playback_buttons(s, controls.as_deref(), *hide_disabled);
+        let mut narrow = 0;
+        let buttons: Vec<ModeButton> = all
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                let rank_narrow = if b.track {
+                    -1
+                } else {
+                    narrow += 1;
+                    narrow - 1
+                };
+                ModeButton {
+                    glyph: glyph_str(b.icon),
+                    disabled: b.disabled,
+                    rank: i as i32,
+                    rank_narrow,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        f.count_narrow = narrow;
+        f.kind = if buttons.is_empty() {
+            ControlKind::None
+        } else {
+            ControlKind::Playback
+        };
+        f.buttons = ModelRc::new(VecModel::from(buttons));
     }
     if let Feature::MediaPlayerVolumeSlider = feature {
         // Volume only works while the player is on.
@@ -2342,6 +2391,42 @@ mod tests {
             (f.kind, f.label.as_str()),
             (ControlKind::Select, "Effect: candle")
         );
+    }
+
+    #[test]
+    fn media_playback_and_volume_buttons() {
+        let entity = EntityRef::new("media_player.m");
+        // PLAY | PAUSE | PREVIOUS | NEXT | TURN_ON | TURN_OFF | VOLUME_SET | VOLUME_MUTE
+        let st = EntityState::new("playing")
+            .with_attr(
+                "supported_features",
+                json!(1 | 4 | 8 | 16 | 32 | 128 | 256 | 16384),
+            )
+            .with_attr("volume_level", json!(0.3));
+        let icons = IconResolver::default();
+        let mut f = FeatureData::default();
+        let pb = Feature::MediaPlayback {
+            controls: None,
+            hide_disabled: false,
+        };
+        fill_feature(&mut f, &entity, &pb, Some(&st), &icons, None);
+        assert_eq!(f.kind, ControlKind::Playback);
+        let b: Vec<_> = f.buttons.iter().collect();
+        assert_eq!(b.len(), 4);
+        assert_eq!(b[2].glyph, glyph_str("mdi:pause"));
+        // A narrow tile keeps power and play/pause, in that order.
+        assert_eq!(f.count_narrow, 2);
+        let ranks: Vec<_> = b.iter().map(|b| (b.rank, b.rank_narrow)).collect();
+        assert_eq!(ranks, [(0, 0), (1, -1), (2, 1), (3, -1)]);
+        let vol = Feature::MediaVolumeButtons {
+            step: 10,
+            show_mute: false,
+        };
+        let mut f = FeatureData::default();
+        fill_feature(&mut f, &entity, &vol, Some(&st), &icons, None);
+        assert_eq!(f.kind, ControlKind::VolumeButtons);
+        assert_eq!((f.value, f.step), (30.0, 10.0));
+        assert!(f.available && !f.can_mute, "show_mute_button: false");
     }
 
     #[test]

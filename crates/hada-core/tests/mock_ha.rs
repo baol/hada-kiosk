@@ -93,7 +93,7 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                 let ids = m["entity_ids"].as_array().unwrap();
                 assert_eq!(
                     ids.len(),
-                    80,
+                    82,
                     "subscribes exactly to the dashboard's entities and its areas'"
                 );
                 assert!(ids.contains(&json!("sensor.kitchen_humidity")));
@@ -480,6 +480,14 @@ async fn full_session_against_mock_ha() {
         .to_service_call()
         .unwrap();
     cmd_tx.send(HaCommand::CallService(colour)).await_free();
+    // A source chosen in the option list.
+    let source = EntityAction::new(
+        "media_player.kitchen_speaker",
+        Action::SetMode(hada_core::model::ModeList::Source, "TV".into()),
+    )
+    .to_service_call()
+    .unwrap();
+    cmd_tx.send(HaCommand::CallService(source)).await_free();
     // A failing call is reported back (sent last: the calls before it have arrived).
     let bad = EntityAction::new("cover.kids_room_blind", Action::SetCoverPosition(50))
         .to_service_call()
@@ -502,7 +510,7 @@ async fn full_session_against_mock_ha() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
     assert_eq!(calls[0]["domain"], "switch");
     assert_eq!(calls[0]["service"], "toggle");
     assert_eq!(calls[0]["target"]["entity_id"], "switch.table_lamp");
@@ -511,7 +519,9 @@ async fn full_session_against_mock_ha() {
         (&json!("light"), &json!("turn_on"))
     );
     assert_eq!(calls[1]["service_data"]["hs_color"], json!([210.0, 60.0]));
-    assert_eq!(calls[2]["service_data"]["position"], 50);
+    assert_eq!(calls[2]["service"], "select_source");
+    assert_eq!(calls[2]["service_data"]["source"], "TV");
+    assert_eq!(calls[3]["service_data"]["position"], 50);
 }
 
 #[tokio::test]

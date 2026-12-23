@@ -196,6 +196,9 @@ impl App {
         ui.global::<Actions>().on_open_select(|entity_id, list| {
             with_app(|app| app.open_select(entity_id.as_str(), ModeList::from_index(list)));
         });
+        ui.global::<Actions>().on_media_button(|entity_id, index| {
+            with_app(|app| app.media_button(entity_id.as_str(), index));
+        });
         ui.global::<Actions>().on_set_favorite(|entity_id, index| {
             with_app(|app| app.set_favorite(entity_id.as_str(), index));
         });
@@ -799,6 +802,43 @@ impl App {
             RowRef::Row { spec, .. } => spec.entity.name.clone(),
             _ => None,
         })
+    }
+
+    /// A playback button tapped: the row built again from the player's
+    /// state, as drawn, and that button's action.
+    fn media_button(&mut self, entity_id: &str, index: i32) {
+        let feature = self
+            .built
+            .as_ref()
+            .and_then(|b| b.index.get(entity_id))
+            .and_then(|refs| {
+                refs.iter().find_map(|r| match r {
+                    RowRef::Feature {
+                        feature: f @ Feature::MediaPlayback { .. },
+                        ..
+                    } => Some(f.clone()),
+                    _ => None,
+                })
+            });
+        let (
+            Some(Feature::MediaPlayback {
+                controls,
+                hide_disabled,
+            }),
+            Some(st),
+        ) = (feature, self.store.get(entity_id))
+        else {
+            return;
+        };
+        let buttons = hada_core::media::playback_buttons(st, controls.as_deref(), hide_disabled);
+        let Some(b) = usize::try_from(index).ok().and_then(|i| buttons.get(i)) else {
+            return;
+        };
+        let ea = EntityAction::new(entity_id, b.action.clone());
+        if let Some(call) = ea.to_service_call() {
+            self.mark_pending(&ea.entity_id);
+            self.send(call);
+        }
     }
 
     /// A favourite colour tapped: the light's own, or HA's defaults.
