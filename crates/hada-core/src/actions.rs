@@ -48,6 +48,10 @@ pub enum Action {
     SetMode(crate::model::ModeList, String),
     /// `climate.set_humidity`, in %.
     SetHumidity(f64),
+    /// `light.turn_on color_temp_kelvin`.
+    SetColorTempKelvin(u32),
+    /// `light.turn_on hs_color` (hue 0–360, saturation 0–100).
+    SetHsColor(f64, f64),
     /// Explicit `perform-action` from the dashboard config.
     Perform {
         domain: String,
@@ -224,6 +228,14 @@ impl EntityAction {
                     ModeList::SwingHorizontal => {
                         ("set_swing_horizontal_mode", "swing_horizontal_mode")
                     }
+                    ModeList::Effect => {
+                        if domain != "light" {
+                            return None;
+                        }
+                        return Some(
+                            ServiceCall::new("light", "turn_on", id).with("effect", json!(mode)),
+                        );
+                    }
                     ModeList::Select => unreachable!("handled above"),
                 };
                 if domain != "climate" {
@@ -236,6 +248,21 @@ impl EntityAction {
                     return None;
                 }
                 ServiceCall::new("climate", "set_humidity", id).with("humidity", json!(h.round()))
+            }
+            Action::SetColorTempKelvin(k) => {
+                if domain != "light" {
+                    return None;
+                }
+                ServiceCall::new("light", "turn_on", id).with("color_temp_kelvin", json!(k))
+            }
+            Action::SetHsColor(h, s) => {
+                if domain != "light" {
+                    return None;
+                }
+                ServiceCall::new("light", "turn_on", id).with(
+                    "hs_color",
+                    json!([h.round().clamp(0.0, 360.0), s.round().clamp(0.0, 100.0)]),
+                )
             }
             Action::Perform {
                 domain,
@@ -384,6 +411,32 @@ mod tests {
         let c = call("climate.ac", Action::SetHumidity(44.6));
         assert_eq!(c.service, "set_humidity");
         assert_eq!(c.service_data.get("humidity"), Some(&json!(45.0)));
+    }
+
+    #[test]
+    fn light_colour_and_effect() {
+        use crate::model::ModeList;
+        let c = call("light.l", Action::SetColorTempKelvin(3200));
+        assert_eq!(
+            (c.domain.as_str(), c.service.as_str()),
+            ("light", "turn_on")
+        );
+        assert_eq!(c.service_data.get("color_temp_kelvin"), Some(&json!(3200)));
+        let c = call("light.l", Action::SetHsColor(400.4, 59.6));
+        assert_eq!(c.service_data.get("hs_color"), Some(&json!([360.0, 60.0])));
+        let c = call(
+            "light.l",
+            Action::SetMode(ModeList::Effect, "colorloop".into()),
+        );
+        assert_eq!(c.service, "turn_on");
+        assert_eq!(c.service_data.get("effect"), Some(&json!("colorloop")));
+        for a in [
+            Action::SetColorTempKelvin(3000),
+            Action::SetHsColor(1.0, 1.0),
+            Action::SetMode(ModeList::Effect, "x".into()),
+        ] {
+            assert!(EntityAction::new("switch.s", a).to_service_call().is_none());
+        }
     }
 
     #[test]

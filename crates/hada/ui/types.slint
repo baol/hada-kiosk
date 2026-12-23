@@ -2,14 +2,15 @@
 // (Slint structs cannot contain themselves), so a grid card holds `LeafCard`
 // children and nested grids are not representable (they become placeholders).
 
-export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select, mode-buttons }
+export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select, mode-buttons, hue-saturation }
 
 // Slider semantics (what the float means) – mirrors hada_core::domain::SliderKind.
-export enum SliderKind { brightness-pct, fan-percentage, cover-position, cover-tilt, number, temperature, volume, humidity }
+export enum SliderKind { brightness-pct, fan-percentage, cover-position, cover-tilt, number, temperature, volume, humidity, color-temp, hue, saturation }
 
 export enum ActionKind {
     toggle, turn-on, turn-off,
     set-brightness, set-fan, set-cover-position, set-cover-tilt, set-number, set-temperature, set-humidity,
+    set-color-temp, set-hue, set-saturation,
     open, close, stop, press, run, install, header-toggle, row-action,
     media-play-pause, media-previous, media-next, set-volume, mute
 }
@@ -49,6 +50,13 @@ export struct ModeButton {
     selected: bool,
 }
 
+// A light colour slider's track: the colour wheel (`hue`), or five evenly
+// spaced colours (colour temperature, saturation).
+export struct Track {
+    hue: bool,
+    c0: color, c1: color, c2: color, c3: color, c4: color,
+}
+
 export struct FeatureData {
     entity-id: string,
     kind: ControlKind,
@@ -69,7 +77,13 @@ export struct FeatureData {
     // `style: icons`, a button per mode.
     mode-list: int,
     buttons: [ModeButton],
+    // Light colour sliders: the track's gradient. hue-saturation: `value` is the
+    // hue on `track`, `value2` the saturation on `track2`.
+    track: Track,
+    value2: float,
+    track2: Track,
 }
+
 
 // A person (or tracker) on a map card, or a zone (radius > 0).
 export struct MapMarker {

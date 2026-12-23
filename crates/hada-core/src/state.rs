@@ -18,6 +18,14 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "state_class",
     "brightness",
     "color_mode",
+    // light colour features
+    "supported_color_modes",
+    "color_temp_kelvin",
+    "min_color_temp_kelvin",
+    "max_color_temp_kelvin",
+    "hs_color",
+    "effect",
+    "effect_list",
     "current_position",
     "current_tilt_position",
     "percentage",
@@ -361,6 +369,17 @@ mod tests {
         let kept = prune_attributes(attrs.as_object().unwrap().clone());
         assert_eq!(kept.len(), 13);
         assert!(!kept.contains_key("not_needed"));
+    }
+
+    #[test]
+    fn light_colour_attributes_are_kept() {
+        let attrs = json!({
+            "supported_color_modes": ["hs"], "color_temp_kelvin": 3000,
+            "min_color_temp_kelvin": 2000, "max_color_temp_kelvin": 6500,
+            "hs_color": [1, 2], "effect": "a", "effect_list": ["a"], "xy_color": [0, 0]
+        });
+        let kept = prune_attributes(attrs.as_object().unwrap().clone());
+        assert_eq!(kept.len(), 7, "{kept:?}");
     }
 
     #[test]

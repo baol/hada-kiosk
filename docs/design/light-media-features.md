@@ -1,6 +1,6 @@
 # Light and media tile features (P1.1 groups 1 and 2)
 
-Status: agreed. PR 1 (light colour temperature, colour, effect) is being built.
+Status: agreed. PR 1 (light colour temperature, colour, effect) is merged; PRs 2 and 3 are to do.
 
 ## Why
 

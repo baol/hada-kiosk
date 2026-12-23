@@ -163,6 +163,52 @@
    "lc": 1794207600.0,
    "s": "cool"
   },
+  "light.desk_strip": {
+   "a": {
+    "brightness": 178,
+    "color_mode": "hs",
+    "effect": "none",
+    "effect_list": [
+     "none",
+     "colorloop",
+     "rainbow",
+     "candle"
+    ],
+    "friendly_name": "Desk strip",
+    "hs_color": [
+     210.0,
+     60.0
+    ],
+    "max_color_temp_kelvin": 6500,
+    "min_color_temp_kelvin": 2200,
+    "supported_color_modes": [
+     "color_temp",
+     "hs"
+    ],
+    "supported_features": 4,
+    "color_temp_kelvin": null
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "on"
+  },
+  "light.hall_bulb": {
+   "a": {
+    "brightness": 128,
+    "color_mode": "color_temp",
+    "color_temp_kelvin": 3000,
+    "friendly_name": "Hall bulb",
+    "max_color_temp_kelvin": 5000,
+    "min_color_temp_kelvin": 2700,
+    "supported_color_modes": [
+     "color_temp"
+    ],
+    "supported_features": 0
+   },
+   "c": "01DEMO",
+   "lc": 1794207600.0,
+   "s": "on"
+  },
   "cover.bedroom_blind": {
    "a": {
     "current_position": 40,

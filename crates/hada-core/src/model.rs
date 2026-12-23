@@ -383,14 +383,29 @@ pub enum Feature {
     },
     /// `target-humidity`: a slider on a climate entity's target humidity.
     TargetHumidity,
+    /// `light-color-temp`: a slider over the light's colour temperatures.
+    LightColorTemp,
+    /// `light-color`: hue and/or saturation sliders (`controls:`).
+    LightColor {
+        controls: ColorControls,
+    },
     Button {
         action_name: Option<String>,
     },
     Unknown(String),
 }
 
-/// A list of modes an entity picks one from: a select's options, or one of a
-/// climate entity's mode lists.
+/// Which sliders a `light-color` feature shows (`controls:`; HA's default: hue).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColorControls {
+    Hue,
+    Saturation,
+    /// Both: one shown large, a small swatch beside it switches to the other.
+    HueSaturation,
+}
+
+/// A list of modes an entity picks one from: a select's options, one of a
+/// climate entity's mode lists, or a light's effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModeList {
     Select,
@@ -399,16 +414,18 @@ pub enum ModeList {
     Fan,
     Swing,
     SwingHorizontal,
+    Effect,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 6] = [
+    const ALL: [ModeList; 7] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
         ModeList::Fan,
         ModeList::Swing,
         ModeList::SwingHorizontal,
+        ModeList::Effect,
     ];
 
     /// A small number for the UI, and back.

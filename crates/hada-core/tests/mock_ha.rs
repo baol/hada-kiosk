@@ -92,7 +92,7 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                 let ids = m["entity_ids"].as_array().unwrap();
                 assert_eq!(
                     ids.len(),
-                    78,
+                    80,
                     "subscribes exactly to the dashboard's entities and its areas'"
                 );
                 assert!(ids.contains(&json!("sensor.kitchen_humidity")));
@@ -132,8 +132,8 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
             }
             "call_service" => {
                 calls.push(m.clone());
-                if calls.len() == 2 {
-                    // Second call: pretend the service does not exist.
+                if m["service"] == "set_cover_position" {
+                    // Pretend this service does not exist.
                     send(&mut ws, json!({"id": id, "type": "result", "success": false, "error": {"code": "not_found", "message": "Service x.y not found."}})).await;
                 } else {
                     send(&mut ws, json!({"id": id, "type": "result", "success": true, "result": {"context": {"id": "x"}}})).await;
@@ -448,7 +448,12 @@ async fn full_session_against_mock_ha() {
         .to_service_call()
         .unwrap();
     cmd_tx.send(HaCommand::CallService(call)).await_free();
-    // A failing call is reported back.
+    // A light's colour goes out as light.turn_on with hs_color.
+    let colour = EntityAction::new("light.living_room", Action::SetHsColor(210.0, 60.0))
+        .to_service_call()
+        .unwrap();
+    cmd_tx.send(HaCommand::CallService(colour)).await_free();
+    // A failing call is reported back (sent last: the calls before it have arrived).
     let bad = EntityAction::new("cover.kids_room_blind", Action::SetCoverPosition(50))
         .to_service_call()
         .unwrap();
@@ -470,11 +475,16 @@ async fn full_session_against_mock_ha() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 3);
     assert_eq!(calls[0]["domain"], "switch");
     assert_eq!(calls[0]["service"], "toggle");
     assert_eq!(calls[0]["target"]["entity_id"], "switch.table_lamp");
-    assert_eq!(calls[1]["service_data"]["position"], 50);
+    assert_eq!(
+        (&calls[1]["domain"], &calls[1]["service"]),
+        (&json!("light"), &json!("turn_on"))
+    );
+    assert_eq!(calls[1]["service_data"]["hs_color"], json!([210.0, 60.0]));
+    assert_eq!(calls[2]["service_data"]["position"], 50);
 }
 
 #[tokio::test]

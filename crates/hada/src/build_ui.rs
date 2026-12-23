@@ -4,7 +4,7 @@
 use crate::mdi;
 use crate::{
     CardData, CardRow, ColumnData, ControlKind, FeatureData, LeafCard, ModeButton, RowData,
-    SectionRow, SliderKind, ViewData,
+    SectionRow, SliderKind, Track, ViewData,
 };
 use hada_core::domain::{self, Control, SliderKind as CoreSliderKind};
 use hada_core::icons::IconResolver;
@@ -277,6 +277,45 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
     }
 }
 
+/// A track through five evenly spaced colours.
+fn five(c: [[u8; 3]; 5]) -> Track {
+    let c = c.map(|[r, g, b]| slint::Color::from_rgb_u8(r, g, b));
+    Track {
+        hue: false,
+        c0: c[0],
+        c1: c[1],
+        c2: c[2],
+        c3: c[3],
+        c4: c[4],
+    }
+}
+
+/// Warm to cool across the light's range, as HA draws it.
+fn kelvin_track(min: f64, max: f64) -> Track {
+    five(std::array::from_fn(|i| {
+        hada_core::color::kelvin_to_rgb(min + (max - min) * i as f64 / 4.0)
+    }))
+}
+
+/// HA's hue track: the colour wheel, red to red (drawn in Slint).
+fn hue_track() -> Track {
+    Track {
+        hue: true,
+        ..Default::default()
+    }
+}
+
+/// White to the light's hue at full saturation.
+fn saturation_track(hue: f64) -> Track {
+    five(std::array::from_fn(|i| {
+        hada_core::color::hs_to_rgb(hue, i as f64 * 25.0)
+    }))
+}
+
+fn sl_hue(s: &EntityState) -> f64 {
+    domain::hs_color(s).map_or(0.0, |(h, _)| h)
+}
+
 /// A mode as Home Assistant words it: hvac modes are the entity's states,
 /// the other climate modes attribute values; a select's options as they are.
 pub fn mode_label(
@@ -296,7 +335,12 @@ pub fn mode_label(
 /// The name of a mode list ("Preset"), translated when Home Assistant says so.
 pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> String {
     let attr = list.current_attr().unwrap_or("hvac_mode");
-    if let Some(t) = translations.and_then(|t| t.attribute_name("climate", attr)) {
+    let domain = if list == ModeList::Effect {
+        "light"
+    } else {
+        "climate"
+    };
+    if let Some(t) = translations.and_then(|t| t.attribute_name(domain, attr)) {
         return t.to_string();
     }
     match list {
@@ -306,6 +350,7 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::Fan => "Fan mode",
         ModeList::Swing => "Swing mode",
         ModeList::SwingHorizontal => "Horizontal swing mode",
+        ModeList::Effect => "Effect",
     }
     .into()
 }
@@ -1977,6 +2022,9 @@ fn slider_kind(k: CoreSliderKind) -> SliderKind {
         CoreSliderKind::Number => SliderKind::Number,
         CoreSliderKind::Temperature => SliderKind::Temperature,
         CoreSliderKind::Humidity => SliderKind::Humidity,
+        CoreSliderKind::ColorTemp => SliderKind::ColorTemp,
+        CoreSliderKind::Hue => SliderKind::Hue,
+        CoreSliderKind::Saturation => SliderKind::Saturation,
         CoreSliderKind::Volume => SliderKind::Volume,
     }
 }
@@ -1992,6 +2040,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::Install => ControlKind::Install,
         Control::Select => ControlKind::Select,
         Control::ModeButtons => ControlKind::ModeButtons,
+        Control::HueSaturation => ControlKind::HueSaturation,
     }
 }
 
@@ -2089,6 +2138,25 @@ pub fn fill_feature(
         f.step = sl.step as f32;
         f.unit = sl.unit.as_ref().into();
     }
+    if let Some(s) = st {
+        match &control {
+            Control::Slider(sl) => match sl.kind {
+                CoreSliderKind::ColorTemp => {
+                    f.track = kelvin_track(sl.min, sl.max);
+                }
+                CoreSliderKind::Hue => f.track = hue_track(),
+                CoreSliderKind::Saturation => f.track = saturation_track(sl_hue(s)),
+                _ => {}
+            },
+            Control::HueSaturation => {
+                f.value = domain::hue_slider(s).value as f32;
+                f.value2 = domain::saturation_slider(s).value as f32;
+                f.track = hue_track();
+                f.track2 = saturation_track(sl_hue(s));
+            }
+            _ => {}
+        }
+    }
     if let Feature::SelectOptions = feature {
         f.label = st.map(|s| s.state.as_str()).unwrap_or("—").into();
     }
@@ -2183,6 +2251,63 @@ mod tests {
             None,
         );
         assert!(f.available && !f.can_mute && !f.muted);
+    }
+
+    #[test]
+    fn light_colour_features() {
+        let entity = EntityRef::new("light.strip");
+        let st = EntityState::new("on")
+            .with_attr("supported_color_modes", json!(["color_temp", "hs"]))
+            .with_attr("color_mode", json!("hs"))
+            .with_attr("hs_color", json!([120.0, 50.0]))
+            .with_attr("min_color_temp_kelvin", json!(2000))
+            .with_attr("max_color_temp_kelvin", json!(6000));
+        let icons = IconResolver::default();
+        let mut f = FeatureData::default();
+        fill_feature(
+            &mut f,
+            &entity,
+            &Feature::LightColorTemp,
+            Some(&st),
+            &icons,
+            None,
+        );
+        assert_eq!(
+            (f.kind, f.slider_kind),
+            (ControlKind::Slider, SliderKind::ColorTemp)
+        );
+        assert!(
+            f.value < f.min,
+            "no temperature while in colour mode: no thumb"
+        );
+        assert!(!f.track.hue);
+        // Warm on the left, cool on the right.
+        assert!(f.track.c0.blue() < f.track.c4.blue());
+        let hs = Feature::LightColor {
+            controls: ColorControls::HueSaturation,
+        };
+        let mut f = FeatureData::default();
+        fill_feature(&mut f, &entity, &hs, Some(&st), &icons, None);
+        assert_eq!(f.kind, ControlKind::HueSaturation);
+        assert_eq!((f.value, f.value2), (120.0, 50.0));
+        assert!(f.track.hue);
+        // Saturation: white to the light's hue (green).
+        assert_eq!(f.track2.c0, slint::Color::from_rgb_u8(255, 255, 255));
+        assert_eq!(f.track2.c4, slint::Color::from_rgb_u8(0, 255, 0));
+        let fx = Feature::Modes {
+            list: ModeList::Effect,
+            style: ModeStyle::Dropdown,
+            only: vec![],
+        };
+        let st = st
+            .with_attr("supported_features", json!(4))
+            .with_attr("effect_list", json!(["none", "candle"]))
+            .with_attr("effect", json!("candle"));
+        fill_feature(&mut f, &entity, &fx, Some(&st), &icons, None);
+        assert_eq!(
+            (f.kind, f.label.as_str()),
+            (ControlKind::Select, "Effect: candle")
+        );
     }
 
     #[test]

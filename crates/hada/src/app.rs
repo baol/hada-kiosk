@@ -1372,6 +1372,19 @@ impl App {
                 Some(Action::SetTemperature((value as f64 * 2.0).round() / 2.0))
             }
             ActionKind::SetHumidity => Some(Action::SetHumidity(value as f64)),
+            ActionKind::SetColorTemp => {
+                Some(Action::SetColorTempKelvin(value.round().max(0.0) as u32))
+            }
+            // As in HA: the other half of the colour comes from the light's state.
+            ActionKind::SetHue => {
+                let (h, s) = hada_core::domain::hs_for_hue(self.store.get(entity_id), value as f64);
+                Some(Action::SetHsColor(h, s))
+            }
+            ActionKind::SetSaturation => {
+                let (h, s) =
+                    hada_core::domain::hs_for_saturation(self.store.get(entity_id), value as f64);
+                Some(Action::SetHsColor(h, s))
+            }
             ActionKind::Open => Some(Action::OpenCover),
             ActionKind::Close => Some(Action::CloseCover),
             ActionKind::Stop => Some(Action::StopCover),

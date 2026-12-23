@@ -457,4 +457,18 @@ views:
                 style: icons
               - type: climate-swing-modes
               - type: target-humidity
+          - type: tile
+            entity: light.desk_strip
+            features:
+              - type: light-brightness
+              - type: light-color-temp
+              - type: light-color
+                controls: hue_saturation
+              - type: light-effect
+          - type: tile
+            entity: light.hall_bulb
+            features:
+              - type: light-color-temp
+              - type: light-color
+              - type: light-effect
 title: Demo

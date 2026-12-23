@@ -1,7 +1,7 @@
 //! Per-domain presentation and control rules (what the HA frontend does in
 //! `common/entity/*` and the tile/entities card code), kept as pure functions.
 
-use crate::model::{Feature, ModeList, ModeStyle};
+use crate::model::{ColorControls, Feature, ModeList, ModeStyle};
 use crate::state::EntityState;
 use crate::timefmt;
 use crate::translations::Translations;
@@ -330,6 +330,8 @@ pub enum Control {
     Select,
     /// A button per mode, the current one highlighted.
     ModeButtons,
+    /// `light-color` with both controls: hue and saturation sliders, one at a time.
+    HueSaturation,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -356,6 +358,12 @@ pub enum SliderKind {
     Volume,
     /// A climate entity's target humidity, %.
     Humidity,
+    /// A light's colour temperature, K.
+    ColorTemp,
+    /// A light's hue, 0–360°.
+    Hue,
+    /// A light's saturation, 0–100 %.
+    Saturation,
 }
 
 /// The one control shown at the right of an `entities` row / glance tap.
@@ -401,6 +409,16 @@ impl ModeList {
             ModeList::Fan => "fan_modes",
             ModeList::Swing => "swing_modes",
             ModeList::SwingHorizontal => "swing_horizontal_modes",
+            ModeList::Effect => "effect_list",
+        }
+    }
+
+    /// Whether an entity of this domain has this list.
+    pub fn applies_to(self, domain: &str) -> bool {
+        match self {
+            ModeList::Select => matches!(domain, "select" | "input_select"),
+            ModeList::Effect => domain == "light",
+            _ => domain == "climate",
         }
     }
 
@@ -412,6 +430,7 @@ impl ModeList {
             ModeList::Fan => Some("fan_mode"),
             ModeList::Swing => Some("swing_mode"),
             ModeList::SwingHorizontal => Some("swing_horizontal_mode"),
+            ModeList::Effect => Some("effect"),
         }
     }
 }
@@ -564,7 +583,12 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
         },
         // As in HA: nothing when the entity has none of the modes.
         Feature::Modes { list, style, only } => match st {
-            Some(s) if domain == "climate" && !offered_modes(s, *list, only).is_empty() => {
+            Some(s)
+                if list.applies_to(domain)
+                    // A light's effects: EFFECT (4) in supported_features.
+                    && (*list != ModeList::Effect || supported(s) & 4 != 0)
+                    && !offered_modes(s, *list, only).is_empty() =>
+            {
                 match style {
                     ModeStyle::Icons => Control::ModeButtons,
                     ModeStyle::Dropdown => Control::Select,
@@ -590,7 +614,111 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
             }
             _ => Control::None,
         },
+        Feature::LightColorTemp => match st {
+            Some(s) if domain == "light" && light_supports_color_temp(s) => {
+                let (min, max) = kelvin_range(s);
+                Control::Slider(SliderSpec {
+                    kind: SliderKind::ColorTemp,
+                    min,
+                    max,
+                    step: 1.0,
+                    // Below the range when the light shows a colour (no
+                    // temperature): as in HA, no thumb.
+                    value: s.attr_f64("color_temp_kelvin").unwrap_or(min - 1.0),
+                    unit: " K".into(),
+                })
+            }
+            _ => Control::None,
+        },
+        Feature::LightColor { controls } => match st {
+            Some(s) if domain == "light" && light_supports_color(s) => match controls {
+                ColorControls::Hue => Control::Slider(hue_slider(s)),
+                ColorControls::Saturation => Control::Slider(saturation_slider(s)),
+                ColorControls::HueSaturation => Control::HueSaturation,
+            },
+            _ => Control::None,
+        },
         Feature::Unknown(_) => Control::None,
+    }
+}
+
+fn supported(s: &EntityState) -> u64 {
+    s.attr_f64("supported_features").unwrap_or(0.0) as u64
+}
+
+/// The light's colour modes (`supported_color_modes`).
+fn color_modes(s: &EntityState) -> Vec<&str> {
+    match s.attributes.get("supported_color_modes") {
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+const COLOR_MODES: [&str; 5] = ["hs", "xy", "rgb", "rgbw", "rgbww"];
+
+/// HA's `lightSupportsColorMode(…, COLOR_TEMP)`.
+pub fn light_supports_color_temp(s: &EntityState) -> bool {
+    color_modes(s).contains(&"color_temp")
+}
+
+/// HA's `lightSupportsColor`: one of the colour modes.
+pub fn light_supports_color(s: &EntityState) -> bool {
+    color_modes(s).iter().any(|m| COLOR_MODES.contains(m))
+}
+
+/// The light's colour temperatures, K (HA's defaults: 2000–6500).
+pub fn kelvin_range(s: &EntityState) -> (f64, f64) {
+    (
+        s.attr_f64("min_color_temp_kelvin").unwrap_or(2000.0),
+        s.attr_f64("max_color_temp_kelvin").unwrap_or(6500.0),
+    )
+}
+
+/// `hs_color` as (hue, saturation), when the light reports it.
+pub fn hs_color(s: &EntityState) -> Option<(f64, f64)> {
+    match s.attributes.get("hs_color") {
+        Some(serde_json::Value::Array(a)) if a.len() == 2 => Some((a[0].as_f64()?, a[1].as_f64()?)),
+        _ => None,
+    }
+}
+
+/// The colour to send when the hue moves: as in HA, the saturation is kept
+/// while the light shows a colour, else full.
+pub fn hs_for_hue(s: Option<&EntityState>, hue: f64) -> (f64, f64) {
+    let in_color = s
+        .and_then(|s| s.attr_str("color_mode"))
+        .is_some_and(|m| COLOR_MODES.contains(&m));
+    let sat = s
+        .and_then(hs_color)
+        .map(|(_, sat)| sat)
+        .filter(|_| in_color);
+    (hue, sat.unwrap_or(100.0))
+}
+
+/// The colour to send when the saturation moves: the light's hue (else red).
+pub fn hs_for_saturation(s: Option<&EntityState>, sat: f64) -> (f64, f64) {
+    (s.and_then(hs_color).map_or(0.0, |(h, _)| h), sat)
+}
+
+pub fn hue_slider(s: &EntityState) -> SliderSpec {
+    SliderSpec {
+        kind: SliderKind::Hue,
+        min: 0.0,
+        max: 360.0,
+        step: 1.0,
+        value: hs_color(s).map_or(0.0, |(h, _)| h),
+        unit: "°".into(),
+    }
+}
+
+pub fn saturation_slider(s: &EntityState) -> SliderSpec {
+    SliderSpec {
+        kind: SliderKind::Saturation,
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        value: hs_color(s).map_or(0.0, |(_, sat)| sat),
+        unit: " %".into(),
     }
 }
 
@@ -598,6 +726,102 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn light_color_features_follow_color_modes() {
+        let light = |modes: serde_json::Value| {
+            EntityState::new("on")
+                .with_attr("supported_color_modes", modes)
+                .with_attr("color_mode", json!("hs"))
+                .with_attr("hs_color", json!([210.0, 60.0]))
+                .with_attr("color_temp_kelvin", json!(3000))
+                .with_attr("min_color_temp_kelvin", json!(2200))
+                .with_attr("max_color_temp_kelvin", json!(4000))
+                .with_attr("effect_list", json!(["none", "colorloop"]))
+                .with_attr("effect", json!("colorloop"))
+                .with_attr("supported_features", json!(4))
+        };
+        let both = light(json!(["color_temp", "hs"]));
+        let temp_only = light(json!(["color_temp"]));
+        let dim_only = light(json!(["brightness"]));
+        let ct = Feature::LightColorTemp;
+        let hue = Feature::LightColor {
+            controls: ColorControls::Hue,
+        };
+        let hs = Feature::LightColor {
+            controls: ColorControls::HueSaturation,
+        };
+        match feature_control("light.l", &ct, Some(&both)) {
+            Control::Slider(s) => {
+                assert_eq!(
+                    (s.kind, s.min, s.max, s.value),
+                    (SliderKind::ColorTemp, 2200.0, 4000.0, 3000.0)
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            feature_control("light.l", &ct, Some(&dim_only)),
+            Control::None
+        );
+        // In colour mode there is no temperature: below the range (no thumb).
+        let no_temp = both
+            .clone()
+            .with_attr("color_temp_kelvin", serde_json::Value::Null);
+        match feature_control("light.l", &ct, Some(&no_temp)) {
+            Control::Slider(s) => assert!(s.value < s.min),
+            other => panic!("{other:?}"),
+        }
+        match feature_control("light.l", &hue, Some(&both)) {
+            Control::Slider(s) => {
+                assert_eq!((s.kind, s.value, s.max), (SliderKind::Hue, 210.0, 360.0))
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            feature_control("light.l", &hs, Some(&both)),
+            Control::HueSaturation
+        );
+        // Colour temperature only, or not a light: no colour sliders.
+        assert_eq!(
+            feature_control("light.l", &hue, Some(&temp_only)),
+            Control::None
+        );
+        assert_eq!(
+            feature_control("switch.l", &hue, Some(&both)),
+            Control::None
+        );
+        // Effects: EFFECT supported and a list.
+        let fx = Feature::Modes {
+            list: ModeList::Effect,
+            style: ModeStyle::Dropdown,
+            only: vec![],
+        };
+        assert_eq!(
+            feature_control("light.l", &fx, Some(&both)),
+            Control::Select
+        );
+        let no_fx = both.clone().with_attr("supported_features", json!(0));
+        assert_eq!(feature_control("light.l", &fx, Some(&no_fx)), Control::None);
+        assert_eq!(mode_current(&both, ModeList::Effect), Some("colorloop"));
+        // Ranges default as in HA.
+        assert_eq!(kelvin_range(&EntityState::new("on")), (2000.0, 6500.0));
+    }
+
+    #[test]
+    fn hue_and_saturation_keep_the_other_as_ha_does() {
+        let in_color = EntityState::new("on")
+            .with_attr("color_mode", json!("hs"))
+            .with_attr("hs_color", json!([30.0, 40.0]));
+        let in_temp = in_color
+            .clone()
+            .with_attr("color_mode", json!("color_temp"));
+        assert_eq!(hs_for_hue(Some(&in_color), 200.0), (200.0, 40.0));
+        assert_eq!(hs_for_hue(Some(&in_temp), 200.0), (200.0, 100.0));
+        assert_eq!(hs_for_hue(None, 200.0), (200.0, 100.0));
+        assert_eq!(hs_for_saturation(Some(&in_temp), 70.0), (30.0, 70.0));
+        assert_eq!(hs_for_saturation(None, 70.0), (0.0, 70.0));
+    }
 
     #[test]
     fn state_content_joins_parts() {
