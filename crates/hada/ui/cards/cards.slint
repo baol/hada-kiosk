@@ -8,6 +8,10 @@ export global Picker {
     in-out property <string> entity-id;
     in-out property <string> title;
     in-out property <[string]> options;
+    // What each option sets, beside its label (`options`).
+    in-out property <[string]> values;
+    // The list shown (hada_core::model::ModeList::index): 0 a select's options.
+    in-out property <int> list;
     in-out property <int> current: -1;
 }
 
@@ -20,10 +24,11 @@ export global Viewport {
 // only has to wire one callback.
 export global Actions {
     callback action(entity-id: string, kind: ActionKind, value: float, card-id: int);
-    // A select / input_select was tapped: Rust fills `Picker` with its options.
-    callback open-select(entity-id: string);
-    // An option was chosen in the picker.
-    callback select-option(entity-id: string, option: string);
+    // A select / input_select (list 0) or a climate mode list was tapped:
+    // Rust fills `Picker` with its options.
+    callback open-select(entity-id: string, list: int);
+    // A mode was chosen, in the picker or with a mode button.
+    callback set-mode(entity-id: string, list: int, value: string);
     // Cover wall: a cover was tapped.
     callback wall-play(card-id: int, index: int);
     // Cover wall: tiles `first`..=`last` are on screen (Rust fetches their covers).
@@ -38,6 +43,7 @@ export global Actions {
         else if (kind == SliderKind.cover-tilt) { self.action(entity-id, ActionKind.set-cover-tilt, value, card-id); }
         else if (kind == SliderKind.temperature) { self.action(entity-id, ActionKind.set-temperature, value, card-id); }
         else if (kind == SliderKind.volume) { self.action(entity-id, ActionKind.set-volume, value, card-id); }
+        else if (kind == SliderKind.humidity) { self.action(entity-id, ActionKind.set-humidity, value, card-id); }
         else { self.action(entity-id, ActionKind.set-number, value, card-id); }
     }
 }
@@ -89,7 +95,7 @@ component RowControl {
             text: root.data.state-text;
             enabled: !root.data.unavailable;
             pending: root.data.pending;
-            clicked => { Actions.open-select(root.data.entity-id); }
+            clicked => { Actions.open-select(root.data.entity-id, 0); }
         }
         if root.data.control == ControlKind.none || root.data.control == ControlKind.slider: StateText {
             text: root.data.state-text;
@@ -240,7 +246,22 @@ component FeatureRow {
             wide: true;
             enabled: root.feature.available;
             pending: root.feature.pending;
-            clicked => { Actions.open-select(root.feature.entity-id); }
+            clicked => { Actions.open-select(root.feature.entity-id, root.feature.mode-list); }
+        }
+        // A button per mode; the current one stands out.
+        if root.feature.kind == ControlKind.mode-buttons: HorizontalLayout {
+            spacing: 6px;
+            for b in root.feature.buttons: IconButton {
+                glyph: b.glyph;
+                compact: true;
+                // Five or six modes fit a narrow tile.
+                min-width: 32px;
+                horizontal-stretch: 1;
+                accent: b.selected;
+                selected: b.selected;
+                enabled: root.feature.available;
+                clicked => { Actions.set-mode(root.feature.entity-id, root.feature.mode-list, b.value); }
+            }
         }
         if root.feature.kind == ControlKind.install: IconButton {
             label: "Install update";
@@ -328,7 +349,7 @@ export component TileCard inherits Card {
         width: parent.width;
         height: min(64px, parent.height);
         enabled: !root.main.unavailable;
-        clicked => { Actions.open-select(root.main.entity-id); }
+        clicked => { Actions.open-select(root.main.entity-id, 0); }
     }
 }
 
@@ -389,7 +410,7 @@ component GlanceItem {
     }
     if root.item.control == ControlKind.select: TouchArea {
         enabled: !root.item.unavailable;
-        clicked => { Actions.open-select(root.item.entity-id); }
+        clicked => { Actions.open-select(root.item.entity-id, 0); }
     }
 }
 

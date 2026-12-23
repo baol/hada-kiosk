@@ -19,6 +19,16 @@ pub struct IconEntry {
     /// Keys are numeric thresholds as strings ("0", "10", …).
     #[serde(default)]
     pub range: HashMap<String, String>,
+    /// Icons of attribute values, e.g. `preset_mode` → `eco`.
+    #[serde(default)]
+    pub state_attributes: HashMap<String, AttributeIcons>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct AttributeIcons {
+    pub default: Option<String>,
+    #[serde(default)]
+    pub state: HashMap<String, String>,
 }
 
 /// `{"resources": {domain: {key: entry}}}` as returned by `frontend/get_icons`.
@@ -101,6 +111,45 @@ impl IconResolver {
             }
         }
         builtin_icon(domain, device_class, state).to_string()
+    }
+}
+
+impl IconResolver {
+    /// The icon of a mode: a state icon for a select or hvac mode, an
+    /// attribute icon for the other climate lists.
+    pub fn mode_icon(&self, domain: &str, list: crate::model::ModeList, mode: &str) -> String {
+        let entry = self
+            .resources
+            .resources
+            .get(domain)
+            .and_then(|d| d.get("_"));
+        // Hvac modes have no icons in the resources (HA's frontend has its own
+        // table), and a select's options none of their own.
+        let found = entry.and_then(|e| match list.current_attr() {
+            None => e.state.get(mode),
+            Some(attr) => e
+                .state_attributes
+                .get(attr)
+                .and_then(|a| a.state.get(mode).or(a.default.as_ref())),
+        });
+        match found {
+            Some(i) => i.clone(),
+            None => builtin_mode_icon(list, mode).to_string(),
+        }
+    }
+}
+
+/// Before the icon resources arrive: hvac modes as Home Assistant draws them.
+fn builtin_mode_icon(list: crate::model::ModeList, mode: &str) -> &'static str {
+    match (list, mode) {
+        (crate::model::ModeList::Hvac, "off") => "mdi:power",
+        (crate::model::ModeList::Hvac, "heat") => "mdi:fire",
+        (crate::model::ModeList::Hvac, "cool") => "mdi:snowflake",
+        (crate::model::ModeList::Hvac, "heat_cool") => "mdi:sun-snowflake-variant",
+        (crate::model::ModeList::Hvac, "auto") => "mdi:thermostat-auto",
+        (crate::model::ModeList::Hvac, "dry") => "mdi:water-percent",
+        (crate::model::ModeList::Hvac, "fan_only") => "mdi:fan",
+        _ => "mdi:circle-medium",
     }
 }
 

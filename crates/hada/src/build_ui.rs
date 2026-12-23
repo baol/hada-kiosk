@@ -3,8 +3,8 @@
 
 use crate::mdi;
 use crate::{
-    CardData, CardRow, ColumnData, ControlKind, FeatureData, LeafCard, RowData, SectionRow,
-    SliderKind, ViewData,
+    CardData, CardRow, ColumnData, ControlKind, FeatureData, LeafCard, ModeButton, RowData,
+    SectionRow, SliderKind, ViewData,
 };
 use hada_core::domain::{self, Control, SliderKind as CoreSliderKind};
 use hada_core::icons::IconResolver;
@@ -275,6 +275,39 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         graphs: b.graphs,
         area_pending: b.area_pending,
     }
+}
+
+/// A mode as Home Assistant words it: hvac modes are the entity's states,
+/// the other climate modes attribute values; a select's options as they are.
+pub fn mode_label(
+    translations: Option<&Translations>,
+    domain: &str,
+    list: ModeList,
+    mode: &str,
+) -> String {
+    let t = translations.and_then(|t| match list {
+        ModeList::Select => None,
+        ModeList::Hvac => t.state(domain, None, mode),
+        _ => t.attribute_state(domain, list.current_attr()?, mode),
+    });
+    t.map_or_else(|| mode.to_string(), str::to_string)
+}
+
+/// The name of a mode list ("Preset"), translated when Home Assistant says so.
+pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> String {
+    let attr = list.current_attr().unwrap_or("hvac_mode");
+    if let Some(t) = translations.and_then(|t| t.attribute_name("climate", attr)) {
+        return t.to_string();
+    }
+    match list {
+        ModeList::Select => "Option",
+        ModeList::Hvac => "Mode",
+        ModeList::Preset => "Preset",
+        ModeList::Fan => "Fan mode",
+        ModeList::Swing => "Swing mode",
+        ModeList::SwingHorizontal => "Horizontal swing mode",
+    }
+    .into()
 }
 
 /// The rows of a markdown card: one per line, a link's URL in `state_text`.
@@ -1874,6 +1907,8 @@ impl Builder<'_> {
             entity,
             feature,
             self.ctx.store.get(&entity.entity_id),
+            self.ctx.icons,
+            self.ctx.translations,
         );
         f
     }
@@ -1941,6 +1976,7 @@ fn slider_kind(k: CoreSliderKind) -> SliderKind {
         CoreSliderKind::CoverTilt => SliderKind::CoverTilt,
         CoreSliderKind::Number => SliderKind::Number,
         CoreSliderKind::Temperature => SliderKind::Temperature,
+        CoreSliderKind::Humidity => SliderKind::Humidity,
         CoreSliderKind::Volume => SliderKind::Volume,
     }
 }
@@ -1955,6 +1991,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::Run => ControlKind::Run,
         Control::Install => ControlKind::Install,
         Control::Select => ControlKind::Select,
+        Control::ModeButtons => ControlKind::ModeButtons,
     }
 }
 
@@ -2034,6 +2071,8 @@ pub fn fill_feature(
     entity: &EntityRef,
     feature: &Feature,
     st: Option<&EntityState>,
+    icons: &IconResolver,
+    translations: Option<&Translations>,
 ) {
     let id = &*entity.entity_id;
     f.entity_id = id.into();
@@ -2052,6 +2091,33 @@ pub fn fill_feature(
     }
     if let Feature::SelectOptions = feature {
         f.label = st.map(|s| s.state.as_str()).unwrap_or("—").into();
+    }
+    if let Feature::Modes { list, only, .. } = feature {
+        let domain = domain::domain_of(id);
+        let current = st.and_then(|s| domain::mode_current(s, *list));
+        f.mode_list = list.index();
+        // Dropdown: "Preset: Eco", as HA's select shows the list's name and its value.
+        f.label = match current {
+            Some(m) => format!(
+                "{}: {}",
+                mode_list_name(translations, *list),
+                mode_label(translations, domain, *list, m)
+            ),
+            None => mode_list_name(translations, *list),
+        }
+        .into();
+        let buttons: Vec<ModeButton> = st
+            .map(|s| domain::offered_modes(s, *list, only))
+            .unwrap_or_default()
+            .iter()
+            .map(|m| ModeButton {
+                glyph: glyph_str(&icons.mode_icon(domain, *list, m)),
+                label: mode_label(translations, domain, *list, m).into(),
+                value: m.as_str().into(),
+                selected: current == Some(m.as_str()),
+            })
+            .collect();
+        f.buttons = ModelRc::new(VecModel::from(buttons));
     }
     if let Feature::Button { action_name } = feature {
         f.label = action_name.as_deref().unwrap_or("").into();
@@ -2082,7 +2148,14 @@ mod tests {
             .with_attr("volume_level", json!(0.4))
             .with_attr("is_volume_muted", json!(true));
         let mut f = FeatureData::default();
-        fill_feature(&mut f, &entity, &feature, Some(&on));
+        fill_feature(
+            &mut f,
+            &entity,
+            &feature,
+            Some(&on),
+            &IconResolver::default(),
+            None,
+        );
         assert_eq!(f.kind, ControlKind::Slider);
         assert_eq!(f.slider_kind, SliderKind::Volume);
         assert_eq!(f.value, 40.0);
@@ -2090,12 +2163,74 @@ mod tests {
 
         let mut off = on.clone();
         off.state = "off".into();
-        fill_feature(&mut f, &entity, &feature, Some(&off));
+        fill_feature(
+            &mut f,
+            &entity,
+            &feature,
+            Some(&off),
+            &IconResolver::default(),
+            None,
+        );
         assert!(!f.available, "no volume while the player is off");
 
         let no_mute = EntityState::new("on").with_attr("supported_features", json!(4));
-        fill_feature(&mut f, &entity, &feature, Some(&no_mute));
+        fill_feature(
+            &mut f,
+            &entity,
+            &feature,
+            Some(&no_mute),
+            &IconResolver::default(),
+            None,
+        );
         assert!(f.available && !f.can_mute && !f.muted);
+    }
+
+    #[test]
+    fn climate_mode_features() {
+        let entity = EntityRef::new("climate.ac");
+        let st = EntityState::new("cool")
+            .with_attr("hvac_modes", json!(["off", "heat", "cool", "dry"]))
+            .with_attr("preset_modes", json!(["none", "eco"]))
+            .with_attr("preset_mode", json!("eco"));
+        let mut tr = Translations::default();
+        tr.resources.insert(
+            "component.climate.entity_component._.state_attributes.preset_mode.state.eco".into(),
+            "Eco".into(),
+        );
+        let icons = IconResolver::default();
+        let mut f = FeatureData::default();
+        // Icons: the modes the card names, in its order, the current one selected.
+        let hvac = Feature::Modes {
+            list: ModeList::Hvac,
+            style: ModeStyle::Icons,
+            only: vec!["cool".into(), "off".into(), "fan_only".into()],
+        };
+        fill_feature(&mut f, &entity, &hvac, Some(&st), &icons, Some(&tr));
+        assert_eq!(f.kind, ControlKind::ModeButtons);
+        assert_eq!(f.mode_list, ModeList::Hvac.index());
+        let b: Vec<_> = f.buttons.iter().collect();
+        assert_eq!(b.len(), 2, "fan_only is not one of the entity's modes");
+        assert_eq!((b[0].value.as_str(), b[0].selected), ("cool", true));
+        assert_eq!(b[0].glyph, glyph_str("mdi:snowflake"));
+        assert_eq!((b[1].value.as_str(), b[1].selected), ("off", false));
+        // Dropdown: the list's name and the current mode, translated.
+        let preset = Feature::Modes {
+            list: ModeList::Preset,
+            style: ModeStyle::Dropdown,
+            only: vec![],
+        };
+        fill_feature(&mut f, &entity, &preset, Some(&st), &icons, Some(&tr));
+        assert_eq!(f.kind, ControlKind::Select);
+        assert_eq!(f.label, "Preset: Eco");
+        assert_eq!(f.mode_list, ModeList::Preset.index());
+        // No fan modes: nothing to show.
+        let fan = Feature::Modes {
+            list: ModeList::Fan,
+            style: ModeStyle::Dropdown,
+            only: vec![],
+        };
+        fill_feature(&mut f, &entity, &fan, Some(&st), &icons, Some(&tr));
+        assert_eq!(f.kind, ControlKind::None);
     }
 
     #[test]
@@ -2119,7 +2254,14 @@ mod tests {
         assert_eq!(row.glyph, glyph_str("mdi:format-list-bulleted"));
         assert!(!row.active);
         let mut f = FeatureData::default();
-        fill_feature(&mut f, &entity, &Feature::SelectOptions, Some(&st));
+        fill_feature(
+            &mut f,
+            &entity,
+            &Feature::SelectOptions,
+            Some(&st),
+            &IconResolver::default(),
+            None,
+        );
         assert_eq!(f.kind, ControlKind::Select);
         assert_eq!(f.label, "all");
         assert!(f.available);

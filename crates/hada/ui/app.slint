@@ -207,7 +207,7 @@ component SelectPicker {
                         selected: i == Picker.current;
                         clicked => {
                             Picker.open = false;
-                            Actions.select-option(Picker.entity-id, o);
+                            Actions.set-mode(Picker.entity-id, Picker.list, Picker.values[i]);
                         }
                     }
                     if Picker.options.length == 0: Text {

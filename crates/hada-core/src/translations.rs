@@ -34,6 +34,19 @@ impl Translations {
         let key = format!("component.{domain}.entity_component._.state.{state}");
         self.resources.get(&key).map(String::as_str)
     }
+
+    /// Translated value of an attribute (`preset_mode` `eco` → "Eco").
+    pub fn attribute_state(&self, domain: &str, attr: &str, value: &str) -> Option<&str> {
+        let key =
+            format!("component.{domain}.entity_component._.state_attributes.{attr}.state.{value}");
+        self.resources.get(&key).map(String::as_str)
+    }
+
+    /// Translated name of an attribute (`preset_mode` → "Preset").
+    pub fn attribute_name(&self, domain: &str, attr: &str) -> Option<&str> {
+        let key = format!("component.{domain}.entity_component._.state_attributes.{attr}.name");
+        self.resources.get(&key).map(String::as_str)
+    }
 }
 
 /// Language code to request: `it_IT.UTF-8` → `it`, `pt-BR` → `pt-BR`, empty → `en`.

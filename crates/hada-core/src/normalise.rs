@@ -785,11 +785,40 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         "update-actions" => Feature::UpdateActions,
         "media-player-volume-slider" => Feature::MediaPlayerVolumeSlider,
         "select-options" => Feature::SelectOptions,
+        "climate-hvac-modes" => modes(f, ModeList::Hvac, "hvac_modes", ModeStyle::Icons),
+        "climate-preset-modes" => modes(f, ModeList::Preset, "preset_modes", ModeStyle::Dropdown),
+        "climate-fan-modes" => modes(f, ModeList::Fan, "fan_modes", ModeStyle::Dropdown),
+        "climate-swing-modes" => modes(f, ModeList::Swing, "swing_modes", ModeStyle::Dropdown),
+        "climate-swing-horizontal-modes" => modes(
+            f,
+            ModeList::SwingHorizontal,
+            "swing_horizontal_modes",
+            ModeStyle::Dropdown,
+        ),
+        "target-humidity" => Feature::TargetHumidity,
         "button" => Feature::Button {
             action_name: f.action_name.clone(),
         },
         other => Feature::Unknown(other.to_string()),
     }
+}
+
+/// A climate mode feature: `style` (as in HA: hvac modes default to icons,
+/// the others to a dropdown) and the modes it names under `key`.
+fn modes(f: &FeatureConfig, list: ModeList, key: &str, default: ModeStyle) -> Feature {
+    let style = match f.style.as_deref() {
+        Some("icons") => ModeStyle::Icons,
+        Some("dropdown") => ModeStyle::Dropdown,
+        _ => default,
+    };
+    let only = match f.extra.get(key) {
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    };
+    Feature::Modes { list, style, only }
 }
 
 pub fn action(a: &ActionConfig) -> Option<ActionSpec> {
@@ -1524,6 +1553,36 @@ views:
         );
         assert_eq!(of("light-brightness"), Feature::LightBrightness);
         assert_eq!(of("select-options"), Feature::SelectOptions);
+        assert_eq!(of("target-humidity"), Feature::TargetHumidity);
+        // As in HA: hvac modes default to icons, the others to a dropdown.
+        assert_eq!(
+            of("climate-hvac-modes"),
+            Feature::Modes {
+                list: ModeList::Hvac,
+                style: ModeStyle::Icons,
+                only: vec![]
+            }
+        );
+        assert_eq!(
+            of("climate-swing-horizontal-modes"),
+            Feature::Modes {
+                list: ModeList::SwingHorizontal,
+                style: ModeStyle::Dropdown,
+                only: vec![]
+            }
+        );
+        let fan: crate::lovelace::FeatureConfig = serde_json::from_value(
+            serde_json::json!({"type": "climate-fan-modes", "style": "icons", "fan_modes": ["low", "high"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            feature(&fan),
+            Feature::Modes {
+                list: ModeList::Fan,
+                style: ModeStyle::Icons,
+                only: vec!["low".into(), "high".into()]
+            }
+        );
         assert_eq!(of("alarm-modes"), Feature::Unknown("alarm-modes".into()));
     }
 
@@ -1664,7 +1723,7 @@ views:
         assert!(ids.contains("sensor.living_room_temperature"));
         assert!(ids.contains("calendar.family"));
         assert!(ids.contains("person.alex"));
-        assert_eq!(ids.len(), 76, "{ids:?}");
+        assert_eq!(ids.len(), 77, "{ids:?}");
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);

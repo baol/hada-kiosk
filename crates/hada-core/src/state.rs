@@ -33,6 +33,18 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "target_temp_low",
     "hvac_modes",
     "hvac_action",
+    // climate mode features and target humidity
+    "preset_mode",
+    "preset_modes",
+    "fan_mode",
+    "fan_modes",
+    "swing_mode",
+    "swing_modes",
+    "swing_horizontal_mode",
+    "swing_horizontal_modes",
+    "current_humidity",
+    "min_humidity",
+    "max_humidity",
     "media_title",
     "media_artist",
     "media_album_name",
@@ -336,6 +348,20 @@ impl StateStore {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn climate_mode_attributes_are_kept() {
+        let attrs = json!({
+            "hvac_modes": ["off", "cool"], "preset_modes": ["eco"], "preset_mode": "eco",
+            "fan_modes": ["auto"], "fan_mode": "auto", "swing_modes": ["off"], "swing_mode": "off",
+            "swing_horizontal_modes": ["off"], "swing_horizontal_mode": "off",
+            "humidity": 45, "min_humidity": 30, "max_humidity": 70, "current_humidity": 52,
+            "not_needed": 1
+        });
+        let kept = prune_attributes(attrs.as_object().unwrap().clone());
+        assert_eq!(kept.len(), 13);
+        assert!(!kept.contains_key("not_needed"));
+    }
 
     #[test]
     fn add_change_remove() {

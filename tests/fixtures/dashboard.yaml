@@ -445,4 +445,16 @@ views:
               - light.living_room
               - switch.floor_lamp
               - fan.air_purifier
+      - type: grid
+        cards:
+          - type: tile
+            entity: climate.bedroom_ac
+            features:
+              - type: climate-hvac-modes
+                hvac_modes: [off, heat, cool, dry, fan_only]
+              - type: climate-preset-modes
+              - type: climate-fan-modes
+                style: icons
+              - type: climate-swing-modes
+              - type: target-humidity
 title: Demo

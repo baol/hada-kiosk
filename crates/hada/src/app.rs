@@ -6,7 +6,7 @@ use crate::{ActionKind, Actions, AppWindow, Picker};
 use hada_core::actions::{header_toggle, Action, EntityAction};
 use hada_core::ha::{HaCommand, HaEvent};
 use hada_core::icons::{IconResolver, IconResources};
-use hada_core::model::{ActionSpec, Dashboard, EntityRef};
+use hada_core::model::{ActionSpec, Dashboard, EntityRef, Feature, ModeList};
 use hada_core::state::StateStore;
 use hada_core::timefmt::Locale;
 use hada_core::translations::Translations;
@@ -190,12 +190,18 @@ impl App {
             .on_action(|entity_id, kind, value, card_id| {
                 with_app(|app| app.on_action(entity_id.as_str(), kind, value, card_id));
             });
-        ui.global::<Actions>().on_open_select(|entity_id| {
-            with_app(|app| app.open_select(entity_id.as_str()));
+        ui.global::<Actions>().on_open_select(|entity_id, list| {
+            with_app(|app| app.open_select(entity_id.as_str(), ModeList::from_index(list)));
         });
         ui.global::<Actions>()
-            .on_select_option(|entity_id, option| {
-                with_app(|app| app.select_option(entity_id.as_str(), option.as_str()));
+            .on_set_mode(|entity_id, list, value| {
+                with_app(|app| {
+                    app.set_mode(
+                        entity_id.as_str(),
+                        ModeList::from_index(list),
+                        value.as_str(),
+                    )
+                });
             });
         ui.global::<Actions>().on_wall_play(|card_id, index| {
             with_app(|app| app.wall_play(card_id, index));
@@ -710,11 +716,12 @@ impl App {
         }
     }
 
-    /// Show the options of a select in the picker.
-    pub fn open_select(&mut self, entity_id: &str) {
+    /// Show the options of a select, or a climate entity's modes, in the picker.
+    pub fn open_select(&mut self, entity_id: &str, list: ModeList) {
         let Some(ui) = self.ui() else { return };
         let picker = ui.global::<Picker>();
         picker.set_entity_id(entity_id.into());
+        picker.set_list(list.index());
         self.fill_picker(&ui);
         picker.set_open(true);
     }
@@ -723,20 +730,53 @@ impl App {
     fn fill_picker(&self, ui: &AppWindow) {
         let picker = ui.global::<Picker>();
         let id = picker.get_entity_id();
+        let list = ModeList::from_index(picker.get_list());
         let st = self.store.get(id.as_str());
+        // The modes the tapped feature offers (its `only` list), else all of them.
+        let only = self.feature_modes(id.as_str(), list);
         let options = st
-            .map(hada_core::domain::select_options)
+            .map(|s| hada_core::domain::offered_modes(s, list, &only))
             .unwrap_or_default();
         let current = st
-            .and_then(|s| options.iter().position(|o| *o == s.state))
+            .and_then(|s| hada_core::domain::mode_current(s, list))
+            .and_then(|c| options.iter().position(|o| o == c))
             .map_or(-1, |i| i as i32);
         let name = self
             .dashboard_name(id.as_str())
             .unwrap_or_else(|| build_ui::display_name(&EntityRef::new(id.as_str()), st));
-        picker.set_title(name.into());
-        let model: Vec<slint::SharedString> = options.iter().map(|o| o.as_str().into()).collect();
-        picker.set_options(ModelRc::new(VecModel::from(model)));
+        let title = match list {
+            ModeList::Select => name,
+            _ => format!(
+                "{name} · {}",
+                build_ui::mode_list_name(self.translations.as_ref(), list)
+            ),
+        };
+        picker.set_title(title.into());
+        let domain = hada_core::domain::domain_of(id.as_str());
+        let labels: Vec<slint::SharedString> = options
+            .iter()
+            .map(|o| build_ui::mode_label(self.translations.as_ref(), domain, list, o).into())
+            .collect();
+        let values: Vec<slint::SharedString> = options.iter().map(|o| o.as_str().into()).collect();
+        picker.set_options(ModelRc::new(VecModel::from(labels)));
+        picker.set_values(ModelRc::new(VecModel::from(values)));
         picker.set_current(current);
+    }
+
+    /// The modes a dashboard's mode feature names for this entity and list.
+    fn feature_modes(&self, id: &str, list: ModeList) -> Vec<String> {
+        let Some(refs) = self.built.as_ref().and_then(|b| b.index.get(id)) else {
+            return Vec::new();
+        };
+        refs.iter()
+            .find_map(|r| match r {
+                RowRef::Feature {
+                    feature: Feature::Modes { list: l, only, .. },
+                    ..
+                } if *l == list => Some(only.clone()),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     /// The name the dashboard gives an entity (`name:` in a card), if any.
@@ -748,14 +788,15 @@ impl App {
         })
     }
 
-    fn select_option(&mut self, entity_id: &str, option: &str) {
-        let ea = EntityAction::new(entity_id, Action::SelectOption(option.to_string()));
+    /// A mode chosen in the picker or with a mode button.
+    fn set_mode(&mut self, entity_id: &str, list: ModeList, value: &str) {
+        let ea = EntityAction::new(entity_id, Action::SetMode(list, value.to_string()));
         match ea.to_service_call() {
             Some(call) => {
                 self.mark_pending(&ea.entity_id);
                 self.send(call);
             }
-            None => tracing::warn!("{entity_id} is not a select"),
+            None => tracing::warn!("{entity_id} has no {list:?} modes to set"),
         }
     }
 
@@ -907,7 +948,14 @@ impl App {
                     feature,
                 } => {
                     if let Some(mut f) = model.row_data(*index) {
-                        build_ui::fill_feature(&mut f, entity, feature, st);
+                        build_ui::fill_feature(
+                            &mut f,
+                            entity,
+                            feature,
+                            st,
+                            &self.icons,
+                            self.translations.as_ref(),
+                        );
                         model.set_row_data(*index, f);
                     }
                 }
@@ -1323,6 +1371,7 @@ impl App {
             ActionKind::SetTemperature => {
                 Some(Action::SetTemperature((value as f64 * 2.0).round() / 2.0))
             }
+            ActionKind::SetHumidity => Some(Action::SetHumidity(value as f64)),
             ActionKind::Open => Some(Action::OpenCover),
             ActionKind::Close => Some(Action::CloseCover),
             ActionKind::Stop => Some(Action::StopCover),
