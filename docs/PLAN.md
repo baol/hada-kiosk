@@ -1,9 +1,14 @@
 # Plan: gaps in dashboard rendering and interaction
 
-What hada does not yet do with a Lovelace dashboard, compared with Home
-Assistant's own frontend, in order of priority. A gap that makes a common
-dashboard misbehave (a tap that does nothing, a card shown as a placeholder)
-comes before one that only looks different.
+hada should show anyone's Home Assistant dashboard on a wall panel and behave
+as HA does, without a browser. This file lists what it does not yet do, in
+order of priority: first what common dashboards show wrong or cannot use, then
+the less common cards and options, then looks and custom cards. Within a
+group, the most widely used comes first.
+
+hada opens no windows on a tap, with two exceptions decided for a kiosk: the
+confirmation prompt (P1.5) and the QR code for links (P3.3). Anything else
+that would need one is out of scope (end of this file).
 
 [AGENTS.md](../AGENTS.md) says how to pick up an item and how to update this
 file when it is merged.
@@ -12,85 +17,109 @@ Status: `todo`, `doing` (a branch or PR is open: name it), `partial` (merged,
 with what is left written under it). Done items are removed; git history keeps
 them.
 
-## P1: interactions that do nothing
+## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 `navigate` actions and subviews — todo
+### P1.1 Templates in markdown cards — todo
+`markdown` content is shown as written, so `{{ states('sensor.x') }}` shows as
+text. Subscribe with `render_template` (websocket) per card, with the card's
+`entity_id` hints, and redraw on each result. Among built-in cards only the
+markdown card renders templates; keep the subscription code separate from the
+card so template-based custom cards (P3.2) can reuse it.
+- Done when: a markdown card with a template shows the rendered text and
+  follows state changes, with a mock HA test.
+
+### P1.2 Missing tile features — todo
+Supported: toggle, cover open/close, position, tilt and tilt position, light
+brightness, fan speed, numeric input, target temperature, update actions,
+media volume slider, select options, button. Missing, in groups; each group
+is one PR, the first group first:
+1. Climate: `climate-hvac-modes`, `climate-preset-modes`, `climate-fan-modes`,
+   `climate-swing-modes`, `climate-swing-horizontal-modes`, `target-humidity`
+2. Light: `light-color-temp`, `light-color`, `light-color-favorites`,
+   `light-effect`
+3. Media player: `media-player-playback`, `media-player-source`,
+   `media-player-sound-mode`, `media-player-volume-buttons`
+4. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
+   `cover-position-favorite`, `cover-tilt-favorite`
+5. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
+   P1.5 when the card asks for confirmation)
+6. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
+   `lawn-mower-commands`
+7. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
+   `valve-position-favorite`, `water-heater-operation-modes`,
+   `humidifier-toggle`, `humidifier-modes`
+8. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
+9. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+   `precipitation-forecast`, `area-controls`
+
+### P1.3 `navigate` actions and subviews — todo
 A `navigate` tap, hold or double-tap action is parsed (`ActionSpec::Navigate`)
 but never run, so buttons and tiles that switch views do nothing. Subviews
 (`subview: true`) are listed in the view bar like any other view, which HA
 does not do, and have no back button.
-- Run `navigation_path` when it names a view of the current dashboard
+- Run `navigation_path` when it names a view of the shown dashboard
   (`/<dashboard>/<view path>` or `<view path>`, with or without `#anchor`).
+- A path to another dashboard: load that dashboard and view, as HA does; back
+  returns to the one before.
 - Subviews: left out of the view bar. On one, the bar shows its title and a
   back arrow (no icon), as HA does; back goes to `back_path`, or else to the
   previous view.
-- A path to another dashboard: log it and do nothing (for now).
-- Done when: a button with `navigate` opens its view, and a subview opens and
-  goes back, in a `--screenshot` test and in the app.
+- Done when: a button with `navigate` opens its view, a subview opens and goes
+  back, and a link to another dashboard switches to it, in tests and in the
+  app.
 
-### P1.2 `hold_action` and `double_tap_action` — todo
+### P1.4 `hold_action` and `double_tap_action` — todo
 `hold_action` is read into `CardConfig` and then ignored; `double_tap_action`
 is not read at all. Both go wherever `tap_action` is used (tile, button,
 entities rows, picture cards, badges, heading entities), with HA's defaults
-(hold: more-info, double tap: none). more-info is out of scope (see the end),
-so a hold whose action is more-info does nothing.
-- Done when: every place that runs `tap_action` runs the other two as well, with
-  tests in `normalise.rs`.
+(hold: more-info, double tap: none). more-info is out of scope, so a hold
+whose action is more-info does nothing.
+- Done when: every place that runs `tap_action` runs the other two as well,
+  with tests in `normalise.rs`.
 
-### P1.3 `confirmation` on actions — todo
-An action's `confirmation` (`text`, `exemptions`) runs it at once. Ask first
-with a small yes / no prompt; the select picker (`SelectPicker`) is the model.
+### P1.5 `confirmation` on actions — todo
+An action's `confirmation` (`text`, `exemptions`) is not read, so the action
+runs at once. Ask first, made for a kiosk: a modal over the whole panel with
+a clear title (the `text`, or "Run <action> on <name>?") and only two big
+buttons, Yes and No. Yes is not where the finger was: when the tap was in the
+upper half, Yes is in the lower half, and the other way round. A tap outside
+the buttons is No. `exemptions` need the logged-in user (P2.2); until then
+every user is asked.
+- Done when: an action with `confirmation: true` asks first and runs only on
+  Yes, in a `--screenshot` test of the modal and in the app.
 
-## P2: cards and options that render wrong or as placeholders
+## P2: less common cards and options
 
-### P2.1 Templates in markdown cards — todo
-`markdown` content is shown as written, so `{{ states('sensor.x') }}` shows as
-text. Subscribe with `render_template` (websocket) per card, with the card's
-`entity_id` hints, and redraw on each result.
-
-### P2.2 Missing tile features — todo
-Supported: toggle, cover open/close, position, tilt and tilt position, light
-brightness, fan speed, numeric input, target temperature, update actions,
-media volume slider, select options, button. Missing, most used first:
-- `climate-hvac-modes`, `climate-preset-modes`, `climate-fan-modes`,
-  `climate-swing-modes`, `target-humidity`
-- `light-color-temp`
-- `fan-preset-modes`, `fan-direction`, `fan-oscillate`
-- `alarm-modes`, `lock-commands`, `lock-open-door`
-- `vacuum-commands`, `lawn-mower-commands`
-- `valve-open-close`, `valve-position`
-- `water-heater-operation-modes`, `humidifier-toggle`, `humidifier-modes`
-- `counter-actions`, `media-player-playback`, `area-controls`, `bar-gauge`
-Pick them in groups by domain; each group is one PR.
-
-### P2.3 Missing built-in cards — todo
+### P2.1 Missing built-in cards — todo
 Shown as a placeholder today, most used first:
 - `alarm-panel` (keypad, arm modes)
 - `todo-list` and `shopping-list`
 - `statistic` (one number from long-term statistics)
 - `logbook`
 - `entity-filter` (the entities card, filtered by state)
-- `clock`
-- `humidifier`, `plant-status`
+- `clock`, `date`
+- `timer-list`, `alert`, `shortcut`
+- `humidifier`, `plant-status`, `distribution`
 - `picture-elements` (state icons, labels and actions over an image)
+- Header and footer rows of the entities card (`header:`, `footer:`)
 - `iframe` and `energy-*` cards: keep the placeholder, with a clearer text.
 
-### P2.4 `user` and `location` visibility conditions — todo
+### P2.2 `user` and `location` visibility conditions — todo
 Both count as met (`visibility.rs`), so cards meant for one user show to all.
 Ask `auth/current_user` once after login; `location` needs the person or
 device tracker of that user.
 
-### P2.5 Dashboards without a stored config — todo
+### P2.3 Dashboards without a stored config — todo
 A dashboard that uses a strategy (the auto-generated overview, `strategy:` in
-the config) has no views to show. Build a simple one from the area registry
-(`areas.json` in screenshots): one view per area, a tile per entity.
+the config) has no views to show. Build a simple one from the area registry:
+one view per area, a tile per entity.
 
-### P2.6 `sidebar` views — todo
+### P2.4 `sidebar` views — todo
 `type: sidebar` falls back to masonry. Lay it out as a wide main column and a
 narrow side column (cards with `view_layout.position: sidebar`), one column
 when narrow.
 
-## P3: looks and the rest
+## P3: looks, custom cards and the rest
 
 ### P3.1 Themes — todo
 Dashboard and view `theme`, and HA's theme variables that matter here
@@ -98,12 +127,20 @@ Dashboard and view `theme`, and HA's theme variables that matter here
 `frontend/get_themes`.
 
 ### P3.2 Popular custom cards — todo
-Each one decided on its own, after asking: `custom:mushroom-*`,
-`custom:button-card`, `card_mod` (ignore, but keep the card).
+The most popular first, by HACS downloads (check the numbers when picking one
+up). Likely order: `custom:mushroom-*`, `card_mod` (ignore the styling, keep
+the card), `custom:mini-graph-card`, `custom:button-card`,
+`custom:mini-media-player`, `custom:bubble-card`, `custom:apexcharts-card`,
+`custom:layout-card`, `custom:auto-entities`. Each one is decided with the
+maintainer before work starts.
 
-### P3.3 `url` and `assist` actions — todo
-`url`: open the system browser on desktop and Android, nothing on kiosk.
-`assist`: no voice yet; keep it a no-op that logs.
+### P3.3 `url` actions — todo
+A link cannot be opened on a wall panel. Show a modal with a QR code of the
+URL, so a phone can open it, and a close button; a tap outside also closes
+it. A relative `url_path` is joined to the Home Assistant address.
+
+### P3.4 `assist` actions — todo
+No voice yet: keep it a no-op that logs.
 
 ## Out of scope
 
