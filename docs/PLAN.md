@@ -20,7 +20,7 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Missing tile features — partial (design for group 1 in [design/light-media-features.md](design/light-media-features.md))
+### P1.1 Missing tile features — partial, doing (feat/media-tile-features: group 1, media player; design in [design/light-media-features.md](design/light-media-features.md))
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed, numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
