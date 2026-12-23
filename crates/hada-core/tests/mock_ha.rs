@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 const DASHBOARD_YAML: &str = include_str!("../../../tests/fixtures/dashboard.yaml");
 const ICONS_JSON: &str = include_str!("../../../tests/fixtures/icons.json");
 const AREAS_JSON: &str = include_str!("../../../tests/fixtures/areas.json");
+const ENTITY_REGISTRY_JSON: &str = include_str!("../../../tests/fixtures/entity_registry.json");
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
 
@@ -201,6 +202,23 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                 json!({"id": id, "type": "result", "success": true, "result": areas["entities"]}),
             )
             .await,
+            // Only the lights with a favourites feature, all in one request.
+            "config/entity_registry/get_entries" => {
+                let mut ids: Vec<&str> = m["entity_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap())
+                    .collect();
+                ids.sort();
+                assert_eq!(ids, ["light.desk_strip", "light.hall_bulb"]);
+                let entries: Value = serde_json::from_str(ENTITY_REGISTRY_JSON).unwrap();
+                send(
+                    &mut ws,
+                    json!({"id": id, "type": "result", "success": true, "result": entries}),
+                )
+                .await;
+            }
             "history/history_during_period" => {
                 assert_eq!(m["minimal_response"], true);
                 assert_eq!(m["no_attributes"], true);
@@ -309,6 +327,15 @@ async fn full_session_against_mock_ha() {
             assert!(kitchen
                 .entities
                 .contains(&"switch.coffee_machine".to_string()));
+        }
+        _ => unreachable!(),
+    }
+
+    // Light favourites: the lights' registry entries, before subscribing.
+    match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::LightFavorites(_))).await {
+        HaEvent::LightFavorites(f) => {
+            assert_eq!(f["light.desk_strip"].as_ref().map(Vec::len), Some(7));
+            assert_eq!(f["light.hall_bulb"], None, "an entry without favourites");
         }
         _ => unreachable!(),
     }

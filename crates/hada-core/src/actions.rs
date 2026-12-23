@@ -52,6 +52,8 @@ pub enum Action {
     SetColorTempKelvin(u32),
     /// `light.turn_on hs_color` (hue 0–360, saturation 0–100).
     SetHsColor(f64, f64),
+    /// `light.turn_on` with a favourite colour, in its own form.
+    SetLightColor(crate::favorites::LightColor),
     /// Explicit `perform-action` from the dashboard config.
     Perform {
         domain: String,
@@ -255,6 +257,13 @@ impl EntityAction {
                 }
                 ServiceCall::new("light", "turn_on", id).with("color_temp_kelvin", json!(k))
             }
+            Action::SetLightColor(c) => {
+                if domain != "light" {
+                    return None;
+                }
+                let (field, value) = c.service_data();
+                ServiceCall::new("light", "turn_on", id).with(field, value)
+            }
             Action::SetHsColor(h, s) => {
                 if domain != "light" {
                     return None;
@@ -422,6 +431,18 @@ mod tests {
             ("light", "turn_on")
         );
         assert_eq!(c.service_data.get("color_temp_kelvin"), Some(&json!(3200)));
+        use crate::favorites::LightColor;
+        let c = call(
+            "light.l",
+            Action::SetLightColor(LightColor::Rgbw([1, 2, 3, 4])),
+        );
+        assert_eq!(c.service, "turn_on");
+        assert_eq!(c.service_data.get("rgbw_color"), Some(&json!([1, 2, 3, 4])));
+        assert!(
+            EntityAction::new("switch.s", Action::SetLightColor(LightColor::Kelvin(3000)))
+                .to_service_call()
+                .is_none()
+        );
         let c = call("light.l", Action::SetHsColor(400.4, 59.6));
         assert_eq!(c.service_data.get("hs_color"), Some(&json!([360.0, 60.0])));
         let c = call(

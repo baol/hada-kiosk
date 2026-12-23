@@ -389,6 +389,8 @@ pub enum Feature {
     LightColor {
         controls: ColorControls,
     },
+    /// `light-color-favorites`: a button per favourite colour.
+    LightColorFavorites,
     Button {
         action_name: Option<String>,
     },
@@ -763,6 +765,24 @@ impl Dashboard {
             for e in entities {
                 let h = out.entry(e.entity_id.clone()).or_insert(0);
                 *h = (*h).max(hours);
+            }
+        });
+        out
+    }
+
+    /// Lights whose tiles show their favourite colours (their registry entries
+    /// are fetched).
+    pub fn favorite_color_lights(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.for_each_card(&mut |c| {
+            if let CardKind::Tile {
+                entity, features, ..
+            } = &c.kind
+            {
+                let id = entity.entity_id.to_string();
+                if features.contains(&Feature::LightColorFavorites) && !out.contains(&id) {
+                    out.push(id);
+                }
             }
         });
         out

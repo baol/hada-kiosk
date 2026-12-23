@@ -332,6 +332,8 @@ pub enum Control {
     ModeButtons,
     /// `light-color` with both controls: hue and saturation sliders, one at a time.
     HueSaturation,
+    /// A button per favourite colour of a light.
+    ColorFavorites,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -638,6 +640,16 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
             },
             _ => Control::None,
         },
+        // The favourites themselves come from the registry (crate::favorites).
+        Feature::LightColorFavorites => match st {
+            Some(s)
+                if domain == "light"
+                    && (light_supports_color(s) || light_supports_color_temp(s)) =>
+            {
+                Control::ColorFavorites
+            }
+            _ => Control::None,
+        },
         Feature::Unknown(_) => Control::None,
     }
 }
@@ -804,6 +816,17 @@ mod tests {
         let no_fx = both.clone().with_attr("supported_features", json!(0));
         assert_eq!(feature_control("light.l", &fx, Some(&no_fx)), Control::None);
         assert_eq!(mode_current(&both, ModeList::Effect), Some("colorloop"));
+        // Favourites: a light with colour or colour temperature.
+        let fav = Feature::LightColorFavorites;
+        assert_eq!(
+            feature_control("light.l", &fav, Some(&temp_only)),
+            Control::ColorFavorites
+        );
+        assert_eq!(
+            feature_control("light.l", &fav, Some(&dim_only)),
+            Control::None
+        );
+        assert_eq!(feature_control("light.l", &fav, None), Control::None);
         // Ranges default as in HA.
         assert_eq!(kelvin_range(&EntityState::new("on")), (2000.0, 6500.0));
     }

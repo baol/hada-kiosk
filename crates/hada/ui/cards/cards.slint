@@ -29,6 +29,8 @@ export global Actions {
     callback open-select(entity-id: string, list: int);
     // A mode was chosen, in the picker or with a mode button.
     callback set-mode(entity-id: string, list: int, value: string);
+    // light-color-favorites: the light's `index`th favourite colour.
+    callback set-favorite(entity-id: string, index: int);
     // Cover wall: a cover was tapped.
     callback wall-play(card-id: int, index: int);
     // Cover wall: tiles `first`..=`last` are on screen (Rust fetches their covers).
@@ -298,6 +300,28 @@ component FeatureRow {
             enabled: root.feature.available;
             pending: root.feature.pending;
             clicked => { Actions.open-select(root.feature.entity-id, root.feature.mode-list); }
+        }
+        // As in HA: as many favourites as fit, at least 32 px each, in order.
+        if root.feature.kind == ControlKind.color-favorites: pills := Rectangle {
+            height: 48px;
+            horizontal-stretch: 1;
+            property <int> fit: max(1, floor((self.width + 6px) / 38px));
+            property <int> shown: min(root.feature.colors.length, self.fit);
+            property <length> pill: self.shown > 0 ? (self.width - (self.shown - 1) * 6px) / self.shown : 0;
+            for c[i] in root.feature.colors: Rectangle {
+                visible: i < pills.shown;
+                x: i * (pills.pill + 6px);
+                y: 6px;
+                width: pills.pill;
+                height: 36px;
+                border-radius: 10px;
+                background: c;
+                opacity: root.feature.available ? 1 : 0.4;
+                TouchArea {
+                    enabled: root.feature.available && i < pills.shown;
+                    clicked => { Actions.set-favorite(root.feature.entity-id, i); }
+                }
+            }
         }
         // A button per mode; the current one stands out.
         if root.feature.kind == ControlKind.mode-buttons: HorizontalLayout {

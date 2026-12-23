@@ -15,6 +15,7 @@ F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
    --icons tests/fixtures/icons.json --events tests/fixtures/events.json
    --forecast tests/fixtures/forecast.json --templates tests/fixtures/templates.json
    --history tests/fixtures/history.json --areas tests/fixtures/areas.json
+   --entity-registry tests/fixtures/entity_registry.json
    --artwork media_player.av_receiver=tests/fixtures/artwork.png
    --artwork image.apple_music_artwork=tests/fixtures/artwork.png
    --artwork camera.front_door=tests/fixtures/artwork.png

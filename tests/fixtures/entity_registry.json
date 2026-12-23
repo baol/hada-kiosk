@@ -1,0 +1,54 @@
+{
+ "light.desk_strip": {
+  "entity_id": "light.desk_strip",
+  "options": {
+   "light": {
+    "favorite_colors": [
+     {
+      "color_temp_kelvin": 2700
+     },
+     {
+      "color_temp_kelvin": 4000
+     },
+     {
+      "hs_color": [
+       30.0,
+       80.0
+      ]
+     },
+     {
+      "rgb_color": [
+       255,
+       40,
+       90
+      ]
+     },
+     {
+      "xy_color": [
+       0.17,
+       0.7
+      ]
+     },
+     {
+      "hs_color": [
+       230.0,
+       90.0
+      ]
+     },
+     {
+      "rgbw_color": [
+       0,
+       120,
+       255,
+       60
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "light.hall_bulb": {
+  "entity_id": "light.hall_bulb",
+  "options": {}
+ }
+}
