@@ -158,6 +158,24 @@ async fn mock_server(listener: TcpListener, token: &'static str) -> Vec<Value> {
                     ]}})).await;
                 }
             }
+            // The markdown card's template: subscribed, then rendered.
+            "render_template" => {
+                assert!(m["template"]
+                    .as_str()
+                    .unwrap()
+                    .contains("states('sensor.nas_temperature')"));
+                assert_eq!(m["entity_ids"], json!(["sensor.nas_temperature"]));
+                assert_eq!(m["report_errors"], true);
+                send(
+                    &mut ws,
+                    json!({"id": id, "type": "result", "success": true, "result": null}),
+                )
+                .await;
+                send(&mut ws, json!({"id": id, "type": "event", "event": {
+                    "result": "Temperature: 41 °C\nUp to date",
+                    "listeners": {"all": false, "entities": ["sensor.nas_temperature", "update.nas_os"], "domains": [], "time": false}
+                }})).await;
+            }
             "subscribe_events" => {
                 assert_eq!(m["event_type"], "lovelace_updated");
                 send(
@@ -347,6 +365,18 @@ async fn full_session_against_mock_ha() {
             }
             _ => unreachable!(),
         }
+    }
+
+    // The markdown card's template, as Home Assistant rendered it.
+    match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Template { .. })).await {
+        HaEvent::Template { template, result } => {
+            assert_eq!(
+                template.entity_ids,
+                vec!["sensor.nas_temperature".to_string()]
+            );
+            assert_eq!(result.as_deref(), Ok("Temperature: 41 °C\nUp to date"));
+        }
+        _ => unreachable!(),
     }
 
     // Daily is refused, so the client falls back to the hourly forecast.

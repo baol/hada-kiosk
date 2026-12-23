@@ -72,6 +72,9 @@ struct Cli {
     /// Weather forecasts for --screenshot: JSON `{ "weather.x": {"type": "daily", "forecast": [...]} }`
     #[arg(long)]
     forecast: Option<PathBuf>,
+    /// Rendered templates for --screenshot: JSON `{ "<template as written>": "<result>" }`
+    #[arg(long)]
+    templates: Option<PathBuf>,
     /// History and statistics for --screenshot: JSON `{"history": <history/history_during_period
     /// result>, "statistics": [{"days": 7, "period": "hour", "result": <recorder/statistics_during_period result>}]}`
     #[arg(long)]
@@ -216,6 +219,7 @@ fn main() -> anyhow::Result<()> {
             events: cli.events.as_deref(),
             translations: cli.translations.as_deref(),
             forecast: cli.forecast.as_deref(),
+            templates: cli.templates.as_deref(),
             history: cli.history.as_deref(),
             areas: cli.areas.as_deref(),
             artwork: &cli.artwork,
@@ -259,6 +263,7 @@ struct Fixtures<'a> {
     events: Option<&'a Path>,
     translations: Option<&'a Path>,
     forecast: Option<&'a Path>,
+    templates: Option<&'a Path>,
     history: Option<&'a Path>,
     areas: Option<&'a Path>,
     artwork: &'a [String],
@@ -282,6 +287,7 @@ fn screenshot(
         events,
         translations,
         forecast,
+        templates,
         history,
         areas,
         artwork,
@@ -361,6 +367,19 @@ fn screenshot(
                     forecast_type,
                     items,
                 });
+            }
+        }
+        if let Some(p) = templates {
+            let text = std::fs::read_to_string(p)?;
+            let all: std::collections::HashMap<String, String> = serde_json::from_str(&text)
+                .context("templates fixture: an object of template → result")?;
+            for template in a.templates_shown() {
+                if let Some(result) = all.get(&template.template) {
+                    a.handle(HaEvent::Template {
+                        template,
+                        result: Ok(result.clone()),
+                    });
+                }
             }
         }
         if let Some(p) = history {

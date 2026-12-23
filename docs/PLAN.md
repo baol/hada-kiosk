@@ -19,16 +19,7 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Templates in markdown cards — doing (feat/markdown-templates)
-`markdown` content is shown as written, so `{{ states('sensor.x') }}` shows as
-text. Subscribe with `render_template` (websocket) per card, with the card's
-`entity_id` hints, and redraw on each result. Among built-in cards only the
-markdown card renders templates; keep the subscription code separate from the
-card so template-based custom cards (P3.2) can reuse it.
-- Done when: a markdown card with a template shows the rendered text and
-  follows state changes, with a mock HA test.
-
-### P1.2 Missing tile features — todo
+### P1.1 Missing tile features — todo
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed, numeric input, target temperature, update actions,
 media volume slider, select options, button. Missing, in groups; each group
@@ -51,6 +42,20 @@ is one PR, the first group first:
 8. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
 9. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
+
+### P1.2 Markdown formatting — todo
+The markdown card shows each line as plain text: `#` headings, `**` and
+backticks are stripped, and a line that is only `[text](url)` becomes a link.
+Everything else shows as written: `*italic*`, lists (`- `, `1. `), links inside
+a sentence, `<ha-icon>`, images, tables, `<br>` and blank-line paragraphs.
+Templates (rendered by Home Assistant since the `render_template` work) often
+produce lists and bold text, so this shows on many cards.
+- Headings by level, bold and italic, bullet and numbered lists, inline links,
+  paragraphs; `text_only: true` (no card background) and `show_empty: false`
+  (no card when the text is empty).
+- Images and tables: later, as their own item, if they turn out common.
+- Done when: the demo's markdown cards render these in a `--screenshot`, with
+  tests of the parsing.
 
 ### P1.3 `navigate` actions and subviews — todo
 A `navigate` tap, hold or double-tap action is parsed (`ActionSpec::Navigate`)
@@ -107,7 +112,9 @@ Shown as a placeholder today, most used first:
 ### P2.2 `user` and `location` visibility conditions — todo
 Both count as met (`visibility.rs`), so cards meant for one user show to all.
 Ask `auth/current_user` once after login; `location` needs the person or
-device tracker of that user.
+device tracker of that user. Templates need the same user: Home Assistant's
+markdown card passes `user` (the name) as a template variable, so a template
+that greets the user renders it empty today.
 
 ### P2.3 Dashboards without a stored config — todo
 A dashboard that uses a strategy (the auto-generated overview, `strategy:` in

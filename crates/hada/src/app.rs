@@ -52,6 +52,8 @@ pub struct App {
     translations_cache_path: Option<std::path::PathBuf>,
     locale: &'static Locale,
     calendar_events: std::collections::HashMap<String, Vec<hada_core::ha::ws::CalendarEvent>>,
+    /// Last result of each template, for markdown cards rebuilt later.
+    templates: std::collections::HashMap<hada_core::model::Template, Result<String, String>>,
     forecasts: std::collections::HashMap<
         String,
         (
@@ -162,6 +164,7 @@ impl App {
             translations_cache_path,
             locale: Locale::for_language(language),
             calendar_events: std::collections::HashMap::new(),
+            templates: std::collections::HashMap::new(),
             forecasts: std::collections::HashMap::new(),
             base_url,
             artworks: std::collections::HashMap::new(),
@@ -231,6 +234,14 @@ impl App {
             ui.set_status_text(text.into());
             ui.set_connected(connected);
         }
+    }
+
+    /// The templates of the markdown cards shown now.
+    pub fn templates_shown(&self) -> Vec<hada_core::model::Template> {
+        self.built
+            .as_ref()
+            .map(|b| b.templates.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn handle(&mut self, ev: HaEvent) {
@@ -373,6 +384,15 @@ impl App {
                     }
                 }
                 self.forecasts.insert(entity_id, (forecast_type, items));
+            }
+            HaEvent::Template { template, result } => {
+                if let Some(rows) = self.built.as_ref().and_then(|b| b.templates.get(&template)) {
+                    let new = build_ui::template_rows(&result);
+                    for r in rows {
+                        r.set_vec(new.clone());
+                    }
+                }
+                self.templates.insert(template, result);
             }
             HaEvent::Entities(ev) => {
                 let changed = self.store.apply(ev);
@@ -521,6 +541,9 @@ impl App {
         // A rebuilt calendar card starts empty; refill it from the last fetch.
         for (entity_id, events) in self.calendar_events.clone() {
             self.handle(HaEvent::Calendar { entity_id, events });
+        }
+        for (template, result) in self.templates.clone() {
+            self.handle(HaEvent::Template { template, result });
         }
         for (entity_id, (forecast_type, items)) in self.forecasts.clone() {
             self.handle(HaEvent::Forecast {

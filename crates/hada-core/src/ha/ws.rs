@@ -14,7 +14,7 @@ use crate::ha::messages::{auth_message, command, Incoming, WsError};
 use crate::icons::IconResources;
 use crate::lovelace::LovelaceConfig;
 use crate::map::{self, MapStyle, MapView};
-use crate::model::Dashboard;
+use crate::model::{Dashboard, Template};
 use crate::normalise;
 use crate::state::EntitiesEvent;
 use crate::translations::Translations;
@@ -119,6 +119,12 @@ pub enum HaEvent {
         entity_id: String,
         forecast_type: ForecastType,
         items: Vec<ForecastItem>,
+    },
+    /// A template as Home Assistant rendered it (`render_template`), pushed
+    /// again whenever the result changes; `Err` holds Home Assistant's message.
+    Template {
+        template: Template,
+        result: Result<String, String>,
     },
     CallFailed {
         call: ServiceCall,
@@ -525,6 +531,7 @@ where
         .iter()
         .map(|(k, v)| (k.to_string(), *v))
         .collect();
+    let templates = dashboard.templates();
 
     // --- icons (best effort) ---------------------------------------------
     match conn
@@ -651,6 +658,22 @@ where
         let id = subscribe_forecast(&mut conn, entity_id, first).await?;
         forecast_pending.insert(id, (entity_id.clone(), first, types));
     }
+    // Template subscriptions, by id: their results come as events.
+    let mut template_subs: HashMap<u64, Template> = HashMap::new();
+    for t in templates {
+        let id = conn
+            .send(
+                "render_template",
+                json!({
+                    "template": t.template,
+                    "entity_ids": t.entity_ids,
+                    "report_errors": true,
+                    "strict": false,
+                }),
+            )
+            .await?;
+        template_subs.insert(id, t);
+    }
 
     loop {
         tokio::select! {
@@ -664,6 +687,12 @@ where
                         });
                         match forecast {
                             Some((entity_id, forecast_type)) => handle_forecast_event(&msg, entity_id, forecast_type, emit),
+                            None if msg.id.is_some_and(|id| template_subs.contains_key(&id)) => {
+                                let template = template_subs[&msg.id.unwrap_or_default()].clone();
+                                if let Some(result) = template_event(&msg) {
+                                    emit(HaEvent::Template { template, result });
+                                }
+                            }
                             None if msg.id.is_some() && msg.id == lovelace_sub => {
                                 if let DashboardSource::Remote { url_path } = &cfg.source {
                                     if is_our_dashboard(&msg, url_path.as_deref()) && pending_dashboard.is_none() {
@@ -689,6 +718,11 @@ where
                             } else {
                                 tracing::warn!("reloading the dashboard failed: {:?}", msg.error);
                             }
+                        } else if let Some(t) = msg.id.and_then(|id| template_subs.get(&id)).filter(|_| !msg.success.unwrap_or(false)) {
+                            // Refused at once (a syntax error): no events follow.
+                            let error = msg.error.as_ref().map_or_else(|| "template error".to_string(), |e| e.message.clone());
+                            tracing::warn!("template refused: {error}");
+                            emit(HaEvent::Template { template: t.clone(), result: Err(error) });
                         } else if msg.id.is_some() && msg.id == lovelace_sub && !msg.success.unwrap_or(false) {
                             tracing::warn!("cannot follow dashboard edits: {:?}", msg.error);
                         } else if let Some((entity_id, tried, mut rest)) = msg.id.and_then(|id| forecast_pending.remove(&id)) {
@@ -854,6 +888,26 @@ async fn subscribe_forecast(
     .await
 }
 
+/// A `render_template` event: `{"result": …, "listeners": …}`, or with
+/// `report_errors`, `{"error": "…", "level": "ERROR" | "WARNING"}`. A warning
+/// (an undefined variable, say) leaves the result as it was.
+fn template_event(msg: &Incoming) -> Option<Result<String, String>> {
+    let ev = msg.event.as_ref()?;
+    if let Some(error) = ev.get("error").and_then(Value::as_str) {
+        if ev.get("level").and_then(Value::as_str) == Some("WARNING") {
+            tracing::info!("template warning: {error}");
+            return None;
+        }
+        return Some(Err(error.to_string()));
+    }
+    // Home Assistant parses results that look like numbers or lists.
+    Some(Ok(match ev.get("result")? {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }))
+}
+
 /// `{"type": "daily", "forecast": [...] | null}`
 fn handle_forecast_event<F: Fn(HaEvent)>(
     msg: &Incoming,
@@ -997,6 +1051,35 @@ fn suspended_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_events() {
+        let ev = |event: &str| -> Incoming {
+            serde_json::from_str(&format!(r#"{{"id":7,"type":"event","event":{event}}}"#)).unwrap()
+        };
+        assert_eq!(
+            template_event(&ev(r#"{"result":"21 °C","listeners":{}}"#)),
+            Some(Ok("21 °C".into()))
+        );
+        // A result that looks like a number comes parsed.
+        assert_eq!(
+            template_event(&ev(r#"{"result":21.5,"listeners":{}}"#)),
+            Some(Ok("21.5".into()))
+        );
+        assert_eq!(
+            template_event(&ev(
+                r#"{"error":"UndefinedError: 'x' is undefined","level":"ERROR"}"#
+            )),
+            Some(Err("UndefinedError: 'x' is undefined".into()))
+        );
+        // A warning keeps what was shown.
+        assert_eq!(
+            template_event(&ev(
+                r#"{"error":"Template variable warning","level":"WARNING"}"#
+            )),
+            None
+        );
+    }
 
     #[test]
     fn lovelace_updated_matches_our_dashboard_only() {

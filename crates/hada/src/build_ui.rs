@@ -168,6 +168,8 @@ pub struct Built {
     pub calendars: HashMap<Arc<str>, Vec<CalendarRef>>,
     /// Weather entity → forecast rows of the weather cards showing it.
     pub weather: HashMap<Arc<str>, Vec<WeatherRef>>,
+    /// Template → rows of the markdown cards showing it once rendered.
+    pub templates: HashMap<Template, Vec<Rc<VecModel<RowData>>>>,
     /// Media players shown in media cards (their progress bars tick while playing).
     pub media: Vec<Arc<str>>,
     pub maps: Vec<MapCard>,
@@ -228,6 +230,7 @@ struct Builder<'a> {
     index: HashMap<Arc<str>, Vec<RowRef>>,
     calendars: HashMap<Arc<str>, Vec<CalendarRef>>,
     weather: HashMap<Arc<str>, Vec<WeatherRef>>,
+    templates: HashMap<Template, Vec<Rc<VecModel<RowData>>>>,
     media: Vec<Arc<str>>,
     maps: Vec<MapCard>,
     walls: Vec<WallCard>,
@@ -245,6 +248,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         index: HashMap::new(),
         calendars: HashMap::new(),
         weather: HashMap::new(),
+        templates: HashMap::new(),
         media: Vec::new(),
         maps: Vec::new(),
         walls: Vec::new(),
@@ -263,12 +267,39 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         index: b.index,
         calendars: b.calendars,
         weather: b.weather,
+        templates: b.templates,
         media: b.media,
         maps: b.maps,
         walls: b.walls,
         pictures: b.pictures,
         graphs: b.graphs,
         area_pending: b.area_pending,
+    }
+}
+
+/// The rows of a markdown card: one per line, a link's URL in `state_text`.
+pub fn markdown_rows(lines: &[hada_core::model::MarkdownLine]) -> Vec<RowData> {
+    lines
+        .iter()
+        .map(|l| RowData {
+            kind: 4,
+            name: l.text.as_str().into(),
+            state_text: l.url.as_deref().unwrap_or("").into(),
+            control: ControlKind::None,
+            ..RowData::default()
+        })
+        .collect()
+}
+
+/// The rows of a rendered template: its text as markdown, or Home Assistant's
+/// error, so a broken template does not leave the card silently empty.
+pub fn template_rows(result: &Result<String, String>) -> Vec<RowData> {
+    match result {
+        Ok(text) => markdown_rows(&hada_core::normalise::markdown_lines(text)),
+        Err(error) => markdown_rows(&[hada_core::model::MarkdownLine {
+            text: format!("Template error: {error}"),
+            url: None,
+        }]),
     }
 }
 
@@ -1193,16 +1224,18 @@ impl Builder<'_> {
                         });
                 }
             }
-            CardKind::Markdown { lines } => {
+            CardKind::Markdown { lines, template } => {
                 leaf.kind = 6;
-                for l in lines {
-                    rows_model.push(RowData {
-                        kind: 4,
-                        name: l.text.as_str().into(),
-                        state_text: l.url.as_deref().unwrap_or("").into(),
-                        control: ControlKind::None,
-                        ..RowData::default()
-                    });
+                match template {
+                    // Empty until Home Assistant has rendered it.
+                    Some(t) => self
+                        .templates
+                        .entry(t.clone())
+                        .or_default()
+                        .push(rows_model.clone()),
+                    None => markdown_rows(lines)
+                        .into_iter()
+                        .for_each(|r| rows_model.push(r)),
                 }
             }
             CardKind::Button {

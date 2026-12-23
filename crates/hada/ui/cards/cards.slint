@@ -104,7 +104,8 @@ export component EntityRow {
     in property <RowData> data;
     in property <int> card-id;
     in property <bool> state-color;
-    min-height: root.data.kind == 2 ? 9px : (root.data.kind == 1 ? 36px : Theme.row-h);
+    // Markdown lines (4) take the height of their text: plain lines stay close.
+    min-height: root.data.kind == 2 ? 9px : (root.data.kind == 1 ? 36px : (root.data.kind == 4 ? 0px : Theme.row-h));
     VerticalLayout {
         if root.data.kind == 0 || root.data.kind == 5: HorizontalLayout {
             spacing: 12px;
