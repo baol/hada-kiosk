@@ -1519,6 +1519,19 @@ export component PictureCard inherits Card {
             }
         }
     }
+    // The software renderer clips to the rectangle and ignores the radius, so a
+    // lone picture (an album cover) has square corners. A frame in the view's
+    // colour, with the card's radius on its inner edge, covers them; the clip
+    // keeps only its corners.
+    if root.card.min == 0 && root.card.has-artwork: Rectangle {
+        x: -8px;
+        y: -8px;
+        width: root.width + 16px;
+        height: root.height + 16px;
+        border-radius: Theme.radius + 8px;
+        border-width: 8px;
+        border-color: Theme.bg;
+    }
 }
 
 // Card type we do not render natively yet: dashed frame, type name, and the
