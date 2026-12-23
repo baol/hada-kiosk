@@ -19,7 +19,7 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Templates in markdown cards — todo
+### P1.1 Templates in markdown cards — doing (feat/markdown-templates)
 `markdown` content is shown as written, so `{{ states('sensor.x') }}` shows as
 text. Subscribe with `render_template` (websocket) per card, with the card's
 `entity_id` hints, and redraw on each result. Among built-in cards only the
