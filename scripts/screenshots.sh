@@ -33,6 +33,9 @@ F=(--dashboard tests/fixtures/dashboard.yaml --states tests/fixtures/states.json
 # The Apple Music cover wall (custom:apple-music-wall-card), scrolled to it.
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 1024x600 --scroll 868 --screenshot "$OUT/cover-wall.png"
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 600x1024 --scroll 1150 --screenshot "$OUT/portrait-cover-wall.png"
+# Its search, after S and I on the letter pad.
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 1024x600 --scroll 868 --wall-search SI --screenshot "$OUT/cover-wall-search.png"
+"$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 600x1024 --scroll 1022 --wall-search SI --screenshot "$OUT/portrait-cover-wall-search.png"
 # A picture card showing an image entity (album art).
 "$BIN" "${F[@]}" --lang en --translations tests/fixtures/translations_en.json --view music   --size 600x1024 --scroll 300 --screenshot "$OUT/picture-card.png"
 # Heading, nested stacks and visibility conditions (the wide-screen section shows in landscape).

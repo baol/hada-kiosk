@@ -1207,6 +1207,26 @@ impl App {
         self.restart_wall_timer();
     }
 
+    /// Open the search of the first cover wall and type `text`, for --screenshot.
+    #[cfg(feature = "screenshot")]
+    pub fn search_first_wall(&mut self, text: &str) -> anyhow::Result<()> {
+        let first = self.built.as_ref().and_then(|b| b.walls.first());
+        let Some(wall) = first.filter(|w| w.filter && !w.items.is_empty()) else {
+            anyhow::bail!("--wall-search: no cover wall, or the first one has no search box");
+        };
+        let card_id = wall.card_id as i32;
+        self.wall_search(card_id, WallSearchAction::Open, "");
+        for (i, c) in text.char_indices() {
+            self.wall_search(card_id, WallSearchAction::Key, &c.to_string());
+            let typed = &text[..i + c.len_utf8()];
+            let walls = self.built.iter().flat_map(|b| &b.walls);
+            if walls.take(1).any(|w| w.search.text() != typed) {
+                anyhow::bail!("--wall-search: nothing matches {typed:?}");
+            }
+        }
+        Ok(())
+    }
+
     /// Clear every search and close its pad, so the next person finds whole walls.
     pub fn reset_wall_searches(&mut self) {
         let walls = self.built.as_ref().map_or(0, |b| b.walls.len());
@@ -1703,6 +1723,16 @@ views:
         topic: p
 ";
 
+    /// One wall over the full width: its box and keys are where `Fixture::tap_*` say.
+    const PANEL: &str = "
+views:
+  - type: panel
+    cards:
+      - type: custom:apple-music-wall-card
+        entity: sensor.a
+        topic: a
+";
+
     struct Fixture {
         app: Rc<RefCell<App>>,
         commands: UnboundedReceiver<HaCommand>,
@@ -1794,6 +1824,42 @@ views:
             let mut leaf = LeafCard::default();
             slot.unwrap().update(|l| leaf = l.clone());
             leaf
+        }
+
+        fn draw(&self) {
+            crate::headless::prerender(1024, 600).unwrap();
+        }
+
+        /// Tap the window, as a finger does.
+        fn tap(&self, x: f32, y: f32) {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            let window = self.ui.window();
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        }
+
+        // In `PANEL` the box is 872 px wide from (128, 72), with 13 keys to a row
+        // from 10 px below it.
+        fn tap_box(&self) {
+            self.tap(400.0, 96.0);
+        }
+
+        fn tap_erase(&self) {
+            self.tap(922.0, 96.0);
+        }
+
+        fn tap_close(&self) {
+            self.tap(974.0, 96.0);
+        }
+
+        fn tap_keys(&self, keys: &str) {
+            for key in keys.bytes() {
+                let i = key - b'A';
+                let (column, row) = (f32::from(i % 13), f32::from(i / 13));
+                self.tap(159.0 + column * 67.5, 154.0 + row * 54.0);
+            }
         }
 
         fn commands(&mut self) -> Vec<HaCommand> {
@@ -1959,15 +2025,14 @@ views:
     #[test]
     fn a_drawn_rebuild_does_not_restart_the_reset() {
         let f = fixture(DASHBOARD);
-        let draw = || crate::headless::prerender(1024, 600).unwrap();
         let visible = || f.app.borrow().built.as_ref().unwrap().walls[0].visible;
-        draw();
+        f.draw();
         f.search_b();
-        draw();
+        f.draw();
         f.app.borrow().wall_timer.stop();
         f.set_state("input_boolean.x", "on", json!({}));
         assert_eq!(visible(), None);
-        draw();
+        f.draw();
         assert!(visible().is_some(), "the card has not reported");
         assert!(!f.app.borrow().wall_timer.running());
     }
@@ -1982,5 +2047,69 @@ views:
         assert_eq!(f.tiles(0).len(), 3);
         assert!(!f.leaf(0).search_open);
         assert!(!f.app.borrow().wall_timer.running());
+    }
+
+    #[test]
+    fn taps_open_type_erase_and_close() {
+        let f = fixture(PANEL);
+        f.draw();
+        f.tap_keys("B");
+        assert!(!f.leaf(0).search_open, "a key without its pad");
+        f.tap_box();
+        assert!(f.leaf(0).search_open);
+        f.draw();
+        f.tap_keys("B");
+        assert_eq!(f.names(0), ["Beta", "Bravo"]);
+        f.draw();
+        f.tap_keys("Z");
+        assert_eq!(f.leaf(0).search_text, "B", "a dimmed key");
+        f.tap_keys("R");
+        assert_eq!(f.names(0), ["Bravo"]);
+        f.draw();
+        f.tap_erase();
+        assert_eq!(f.leaf(0).search_text, "B");
+        f.draw();
+        f.tap_close();
+        assert!(!f.leaf(0).search_open);
+        assert_eq!(f.names(0), ["Alpha", "Beta", "Bravo"]);
+        f.draw();
+        f.tap_close();
+        assert!(
+            f.leaf(0).search_open,
+            "the closed box opens over its full width"
+        );
+    }
+
+    #[test]
+    fn quick_taps_are_all_typed() {
+        // Each tap replaces the keys; the next ones come before they are drawn.
+        let f = fixture(PANEL);
+        f.draw();
+        f.tap_box();
+        f.tap_keys("BRAVO");
+        assert_eq!(f.leaf(0).search_text, "BRAVO");
+        f.tap_erase();
+        f.tap_erase();
+        assert_eq!(f.leaf(0).search_text, "BRA");
+    }
+
+    #[test]
+    fn an_emptied_wall_has_no_pad() {
+        let f = fixture(PANEL);
+        f.draw();
+        f.tap_box();
+        f.set_items("sensor.a", &[]);
+        assert!(f.leaf(0).search_open);
+        f.draw();
+        f.tap_close();
+        assert!(
+            f.leaf(0).search_open,
+            "a button of an undrawn box was tapped"
+        );
+        // The covers come back under the open pad.
+        f.set_items("sensor.a", &[("a1", "Alpha")]);
+        f.draw();
+        f.tap_keys("A");
+        assert_eq!(f.leaf(0).search_text, "A");
     }
 }
