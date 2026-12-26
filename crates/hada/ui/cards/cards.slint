@@ -1524,11 +1524,13 @@ export component WallCard inherits Card {
             width: root.key-w;
             height: 48px;
             border-radius: 8px;
-            background: !k.enabled ? Theme.card-raised : key-ta.pressed ? Theme.primary : Theme.pressed;
+            // Dimmed keys recede into the card.
+            background: !k.enabled ? Theme.card-raised.with-alpha(0.45) : key-ta.pressed ? Theme.primary : Theme.pressed;
             Text {
                 text: k.label;
-                color: k.enabled ? Theme.text : Theme.text-faint;
+                color: k.enabled ? Theme.text : Theme.text-faint.with-alpha(0.7);
                 font-size: 18px;
+                font-weight: 500;
             }
             key-ta := TouchArea {
                 enabled: k.enabled;
