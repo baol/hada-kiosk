@@ -1246,11 +1246,16 @@ impl App {
         let Some(i) = self.wall_index(card_id) else {
             return;
         };
-        if let Some(w) = self.built.as_mut().map(|b| &mut b.walls[i]) {
-            w.visible = (last >= first && first >= 0).then_some((first as usize, last as usize));
-        }
+        let Some(w) = self.built.as_mut().map(|b| &mut b.walls[i]) else {
+            return;
+        };
+        let visible = (last >= first && first >= 0).then_some((first as usize, last as usize));
+        let before = std::mem::replace(&mut w.visible, visible);
         self.request_covers(i);
-        self.keep_wall_searches();
+        // The first report comes from building the card, not from a scroll.
+        if before.is_some() && before != visible {
+            self.keep_wall_searches();
+        }
     }
 
     /// Fetch the covers of the tiles on screen (and a few around them) that are
@@ -1928,6 +1933,43 @@ views:
             matches!(&asked[..], [HaCommand::FetchCover { url, .. }] if *url == cover_url("z")),
             "{asked:?}"
         );
+    }
+
+    #[test]
+    fn only_a_scroll_restarts_the_reset() {
+        let f = fixture(DASHBOARD);
+        // Whether a report of the first wall's range starts the stopped timer again.
+        let restarts = |first, last| {
+            let card_id = f.card_id(0);
+            let mut app = f.app.borrow_mut();
+            app.wall_timer.stop();
+            app.wall_visible(card_id, first, last);
+            app.wall_timer.running()
+        };
+        restarts(0, 1);
+        assert!(!restarts(0, 2), "no search is open");
+        f.search_b();
+        assert!(restarts(0, 1), "a scroll");
+        assert!(!restarts(0, 1), "the same range again");
+        f.set_state("input_boolean.x", "on", json!({}));
+        assert!(!restarts(0, 0), "the first report after a rebuild");
+        assert!(restarts(0, 1), "a scroll after the rebuild");
+    }
+
+    #[test]
+    fn a_drawn_rebuild_does_not_restart_the_reset() {
+        let f = fixture(DASHBOARD);
+        let draw = || crate::headless::prerender(1024, 600).unwrap();
+        let visible = || f.app.borrow().built.as_ref().unwrap().walls[0].visible;
+        draw();
+        f.search_b();
+        draw();
+        f.app.borrow().wall_timer.stop();
+        f.set_state("input_boolean.x", "on", json!({}));
+        assert_eq!(visible(), None);
+        draw();
+        assert!(visible().is_some(), "the card has not reported");
+        assert!(!f.app.borrow().wall_timer.running());
     }
 
     #[test]
