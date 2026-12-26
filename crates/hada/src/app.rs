@@ -2,7 +2,7 @@
 //! events to them and turns UI actions into service calls.
 
 use crate::build_ui::{self, Built, CardSlot, Ctx, RowRef};
-use crate::{ActionKind, Actions, AppWindow, Picker};
+use crate::{ActionKind, Actions, AppWindow, Picker, WallSearchAction};
 use hada_core::actions::{header_toggle, Action, EntityAction};
 use hada_core::ha::{HaCommand, HaEvent};
 use hada_core::icons::{IconResolver, IconResources};
@@ -94,6 +94,8 @@ pub struct App {
     covers_requested: std::collections::HashSet<String>,
     /// Cover requests made without a network thread (served by the screenshot mode).
     pub cover_queue: Vec<String>,
+    /// Resets the cover walls' searches when nobody uses them any more.
+    wall_timer: slint::Timer,
 }
 
 /// How often a picture card showing a camera fetches a new frame.
@@ -106,6 +108,8 @@ const COVER_CACHE: usize = 240;
 const COVER_MARGIN: usize = 12;
 /// Cover images kept on disk (a few tens of KB each).
 const COVER_CACHE_FILES: usize = 5000;
+/// A cover wall's search is cleared this long after the last tap or scroll.
+const WALL_SEARCH_RESET: Duration = Duration::from_secs(60);
 
 impl App {
     /// Create the state, install it in the thread-local and wire the UI callbacks.
@@ -186,6 +190,7 @@ impl App {
             covers: hada_core::wall::Lru::new(COVER_CACHE),
             covers_requested: std::collections::HashSet::new(),
             cover_queue: Vec::new(),
+            wall_timer: slint::Timer::default(),
         }));
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
@@ -219,6 +224,9 @@ impl App {
             .on_wall_visible(|card_id, first, last| {
                 with_app(|app| app.wall_visible(card_id, first, last));
             });
+        ui.global::<Actions>().on_wall_search(|card_id, what, key| {
+            with_app(|app| app.wall_search(card_id, what, key.as_str()));
+        });
         ui.global::<Actions>().on_graph_width(|card_id, width| {
             with_app(|app| app.graph_width(card_id, width));
         });
@@ -513,7 +521,13 @@ impl App {
         self.visibility_entities = d.visibility_entities();
         self.visibility_screen = d.visibility_uses_screen();
         tracing::info!("layout for content width {} px", self.content_width);
-        let built = build_ui::build(
+        let searches: std::collections::HashMap<_, _> = self
+            .built
+            .iter()
+            .flat_map(|b| (0..b.walls.len()).map(|i| (wall_key(&b.walls, i), &b.walls[i].search)))
+            .map(|(key, s)| (key, (s.text().to_string(), s.is_open())))
+            .collect();
+        let mut built = build_ui::build(
             d,
             Ctx {
                 store: &self.store,
@@ -529,6 +543,13 @@ impl App {
             },
             self.content_width,
         );
+        for i in 0..built.walls.len() {
+            let search = searches.get(&wall_key(&built.walls, i));
+            let w = &mut built.walls[i];
+            if let Some((text, open)) = search.filter(|_| w.filter) {
+                w.search.resume(text, *open);
+            }
+        }
         let views: Vec<crate::ViewData> = built.views.iter().map(|v| v.data.clone()).collect();
         self.views_model.set_vec(views);
         self.built = Some(built);
@@ -1072,7 +1093,7 @@ impl App {
         }
     }
 
-    /// Bring a cover wall up to date: rebuild its tiles when `items` changed,
+    /// Bring a cover wall up to date: show it again when `items` changed,
     /// else only move the now-playing ring.
     fn update_wall(&mut self, i: usize) {
         use hada_core::wall;
@@ -1086,69 +1107,150 @@ impl App {
         if !w.filled || items != w.items {
             w.filled = true;
             w.urls = items.iter().map(wall::WallItem::thumb_url).collect();
-            let tiles: Vec<crate::WallTile> = items
-                .iter()
-                .zip(&w.urls)
-                .map(|(it, url)| {
-                    let cover = url.as_ref().and_then(|u| self.covers.get(u)).cloned();
-                    crate::WallTile {
-                        name: it.name.as_str().into(),
-                        artist: it.artist.as_deref().unwrap_or("").into(),
-                        initial: it.initial().into(),
-                        has_cover: cover.is_some(),
-                        cover: cover.unwrap_or_default(),
-                        current: current.as_deref() == Some(it.id.as_str()),
-                    }
-                })
-                .collect();
+            w.search.set_items(&items);
             tracing::info!("cover wall {}: {} items", w.entity.entity_id, items.len());
             w.items = items;
-            w.tiles.set_vec(tiles);
             w.current = current;
-            let count = w.items.len();
-            let empty = match st {
-                _ if count > 0 => String::new(),
-                Some(_) => "Nothing here yet — the library is still loading.".into(),
-                None => format!("Entity {} not found.", w.entity.entity_id),
-            };
-            if let Some(slot) = &w.slot {
-                slot.update(|leaf| {
-                    leaf.subtitle = if count > 0 {
-                        count.to_string().into()
-                    } else {
-                        Default::default()
-                    };
-                    leaf.detail = empty.as_str().into();
-                });
-            }
-            self.request_covers(i);
+            self.show_wall(i);
         } else if current != w.current {
             let old = std::mem::replace(&mut w.current, current.clone());
-            for (idx, it) in w.items.iter().enumerate() {
-                let id = Some(it.id.as_str());
+            for (pos, &item) in w.search.shown().iter().enumerate() {
+                let id = Some(w.items[item].id.as_str());
                 if id == old.as_deref() || id == current.as_deref() {
-                    if let Some(mut t) = w.tiles.row_data(idx) {
+                    if let Some(mut t) = w.tiles.row_data(pos) {
                         t.current = id == current.as_deref();
-                        w.tiles.set_row_data(idx, t);
+                        w.tiles.set_row_data(pos, t);
                     }
                 }
             }
         }
     }
 
+    /// Fill a cover wall's tiles and texts from its items and search.
+    fn show_wall(&mut self, i: usize) {
+        let Some(w) = self.built.as_ref().and_then(|b| b.walls.get(i)) else {
+            return;
+        };
+        let shown = w.search.shown();
+        let tiles: Vec<crate::WallTile> = shown
+            .iter()
+            .map(|&item| {
+                let it = &w.items[item];
+                let url = w.urls[item].as_ref();
+                let cover = url.and_then(|u| self.covers.get(u)).cloned();
+                crate::WallTile {
+                    name: it.name.as_str().into(),
+                    artist: it.artist.as_deref().unwrap_or("").into(),
+                    initial: it.initial().into(),
+                    has_cover: cover.is_some(),
+                    cover: cover.unwrap_or_default(),
+                    current: w.current.as_deref() == Some(it.id.as_str()),
+                }
+            })
+            .collect();
+        w.tiles.set_vec(tiles);
+        let count = w.items.len();
+        let subtitle = match shown.len() {
+            _ if count == 0 => String::new(),
+            n if n < count => format!("{n} / {count}"),
+            _ => count.to_string(),
+        };
+        let empty = match self.store.get(&w.entity.entity_id) {
+            _ if count > 0 => String::new(),
+            Some(_) => "Nothing here yet — the library is still loading.".into(),
+            None => format!("Entity {} not found.", w.entity.entity_id),
+        };
+        let keys: Vec<crate::WallKey> = w
+            .search
+            .keys()
+            .iter()
+            .map(|k| crate::WallKey {
+                label: k.label.into(),
+                enabled: k.enabled,
+            })
+            .collect();
+        if let Some(slot) = &w.slot {
+            slot.update(|leaf| {
+                leaf.subtitle = subtitle.as_str().into();
+                leaf.detail = empty.as_str().into();
+                leaf.can_search = w.filter && count > 0;
+                leaf.search_open = w.search.is_open();
+                leaf.search_text = w.search.text().into();
+                leaf.search_keys = ModelRc::new(VecModel::from(keys));
+            });
+        }
+        self.request_covers(i);
+    }
+
+    /// The search box or letter pad of a cover wall was tapped.
+    pub fn wall_search(&mut self, card_id: i32, what: WallSearchAction, key: &str) {
+        let Some(i) = self.wall_index(card_id) else {
+            return;
+        };
+        let Some(w) = self.built.as_mut().map(|b| &mut b.walls[i]) else {
+            return;
+        };
+        if !w.filter {
+            return;
+        }
+        match what {
+            WallSearchAction::Open => w.search.open(),
+            WallSearchAction::Key => {
+                if let Some(c) = key.chars().next() {
+                    w.search.push(c);
+                }
+            }
+            WallSearchAction::Erase => w.search.erase(),
+            WallSearchAction::Close => w.search.close(),
+        }
+        self.show_wall(i);
+        self.restart_wall_timer();
+    }
+
+    /// Clear every search and close its pad, so the next person finds whole walls.
+    pub fn reset_wall_searches(&mut self) {
+        let walls = self.built.as_ref().map_or(0, |b| b.walls.len());
+        for i in 0..walls {
+            let Some(w) = self.built.as_mut().map(|b| &mut b.walls[i]) else {
+                return;
+            };
+            if w.search.is_open() {
+                w.search.close();
+                self.show_wall(i);
+            }
+        }
+    }
+
+    fn restart_wall_timer(&self) {
+        self.wall_timer
+            .start(slint::TimerMode::SingleShot, WALL_SEARCH_RESET, || {
+                with_app(|app| app.reset_wall_searches())
+            });
+    }
+
+    /// A wall was used without its pad: keep the open searches for longer.
+    fn keep_wall_searches(&self) {
+        let mut walls = self.built.iter().flat_map(|b| &b.walls);
+        if walls.any(|w| w.search.is_open()) {
+            self.restart_wall_timer();
+        }
+    }
+
+    fn wall_index(&self, card_id: i32) -> Option<usize> {
+        let walls = &self.built.as_ref()?.walls;
+        walls.iter().position(|w| w.card_id as i32 == card_id)
+    }
+
     /// The card reports the tiles on screen.
     fn wall_visible(&mut self, card_id: i32, first: i32, last: i32) {
-        let Some(i) = self
-            .built
-            .as_ref()
-            .and_then(|b| b.walls.iter().position(|w| w.card_id as i32 == card_id))
-        else {
+        let Some(i) = self.wall_index(card_id) else {
             return;
         };
         if let Some(w) = self.built.as_mut().map(|b| &mut b.walls[i]) {
             w.visible = (last >= first && first >= 0).then_some((first as usize, last as usize));
         }
         self.request_covers(i);
+        self.keep_wall_searches();
     }
 
     /// Fetch the covers of the tiles on screen (and a few around them) that are
@@ -1157,22 +1259,22 @@ impl App {
         let Some(w) = self.built.as_ref().and_then(|b| b.walls.get(i)) else {
             return;
         };
-        if w.urls.is_empty() {
-            return;
-        }
+        let shown = w.search.shown();
         // Before the card says what is on screen, the top of the wall.
         let (first, last) = w.visible.unwrap_or((0, 2 * COVER_MARGIN));
-        let range = first.saturating_sub(COVER_MARGIN)..(last + COVER_MARGIN + 1).min(w.urls.len());
+        // The last report can lie past the end of a list filtered since.
+        let end = (last + COVER_MARGIN + 1).min(shown.len());
+        let start = first.saturating_sub(COVER_MARGIN).min(end);
         let mut fetch = Vec::new();
-        for idx in range {
-            let Some(url) = &w.urls[idx] else { continue };
+        for (pos, &item) in shown.iter().enumerate().take(end).skip(start) {
+            let Some(url) = &w.urls[item] else { continue };
             match self.covers.get(url) {
                 Some(img) => {
-                    if let Some(mut t) = w.tiles.row_data(idx) {
+                    if let Some(mut t) = w.tiles.row_data(pos) {
                         if !t.has_cover {
                             t.cover = img.clone();
                             t.has_cover = true;
-                            w.tiles.set_row_data(idx, t);
+                            w.tiles.set_row_data(pos, t);
                         }
                     }
                 }
@@ -1206,8 +1308,8 @@ impl App {
         let evicted = self.covers.insert(url.clone(), img.clone());
         let Some(b) = &self.built else { return };
         for w in &b.walls {
-            for (idx, u) in w.urls.iter().enumerate() {
-                let Some(u) = u else { continue };
+            for (pos, &item) in w.search.shown().iter().enumerate() {
+                let Some(u) = &w.urls[item] else { continue };
                 let show = if *u == url {
                     Some(img.clone())
                 } else if evicted.contains(u) {
@@ -1215,10 +1317,10 @@ impl App {
                 } else {
                     continue;
                 };
-                if let Some(mut t) = w.tiles.row_data(idx) {
+                if let Some(mut t) = w.tiles.row_data(pos) {
                     t.has_cover = show.is_some();
                     t.cover = show.unwrap_or_default();
-                    w.tiles.set_row_data(idx, t);
+                    w.tiles.set_row_data(pos, t);
                 }
             }
         }
@@ -1228,13 +1330,15 @@ impl App {
     fn wall_play(&mut self, card_id: i32, index: i32) {
         let call = self.built.as_ref().and_then(|b| {
             let w = b.walls.iter().find(|w| w.card_id as i32 == card_id)?;
-            let item = w.items.get(usize::try_from(index).ok()?)?;
+            let shown = w.search.shown();
+            let item = &w.items[*shown.get(usize::try_from(index).ok()?)?];
             tracing::info!("cover wall: play {} {:?}", item.kind, item.name);
             Some(hada_core::wall::play_call(&w.topic, item))
         });
         if let Some(call) = call {
             self.send(call);
         }
+        self.keep_wall_searches();
     }
 
     /// Fit the map card `key` around its entities: ask for a new image when the
@@ -1547,6 +1651,15 @@ impl App {
     }
 }
 
+/// What a cover wall is recognised by after a rebuild: its sensor, and how many
+/// earlier walls show the same one.
+fn wall_key(walls: &[build_ui::WallCard], i: usize) -> (Arc<str>, usize) {
+    let sensor = |w: &build_ui::WallCard| w.entity.entity_id.clone();
+    let id = sensor(&walls[i]);
+    let earlier = walls[..i].iter().filter(|w| sensor(w) == id).count();
+    (id, earlier)
+}
+
 /// "Ada Lovelace" → "AL", as HA's map markers without a picture.
 fn initials(name: &str) -> String {
     name.split_whitespace()
@@ -1554,4 +1667,278 @@ fn initials(name: &str) -> String {
         .take(2)
         .flat_map(char::to_uppercase)
         .collect()
+}
+
+#[cfg(all(test, feature = "screenshot"))]
+mod tests {
+    use super::*;
+    use crate::{LeafCard, WallSearchAction, WallTile};
+    use hada_core::artwork::Artwork;
+    use serde_json::{json, Value};
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+
+    /// Two walls, below a card that shows while `input_boolean.x` is on.
+    const DASHBOARD: &str = "
+views:
+  - cards:
+      - type: conditional
+        conditions:
+          - entity: input_boolean.x
+            state: 'on'
+        card:
+          type: markdown
+          content: Hello
+      - type: custom:apple-music-wall-card
+        entity: sensor.a
+        now_playing: sensor.np
+        topic: a
+      - type: custom:apple-music-wall-card
+        entity: sensor.p
+        now_playing: sensor.np
+        topic: p
+";
+
+    struct Fixture {
+        app: Rc<RefCell<App>>,
+        commands: UnboundedReceiver<HaCommand>,
+        ui: AppWindow,
+    }
+
+    /// The app showing `dashboard`, with three albums in `sensor.a` and two
+    /// playlists in `sensor.p`.
+    fn fixture(dashboard: &str) -> Fixture {
+        // Slint keeps its platform per thread and each test has its own, except
+        // with --test-threads=1: there the first test's platform serves them all.
+        let _ = crate::headless::install(1024, 600);
+        let ui = AppWindow::new().unwrap();
+        let (tx, commands) = unbounded_channel();
+        let app = App::install(&ui, Some(tx), None, None, "en", None);
+        let config = hada_core::lovelace::LovelaceConfig::from_yaml_str(dashboard).unwrap();
+        app.borrow_mut()
+            .set_dashboard(hada_core::normalise::normalise(&config));
+        let f = Fixture { app, commands, ui };
+        f.set_state("input_boolean.x", "off", json!({}));
+        f.set_items(
+            "sensor.a",
+            &[("a1", "Alpha"), ("a2", "Beta"), ("a3", "Bravo")],
+        );
+        f.set_items("sensor.p", &[("p1", "Party"), ("p2", "Beach")]);
+        f
+    }
+
+    impl Fixture {
+        fn set_state(&self, id: &str, state: &str, attributes: Value) {
+            let event = json!({ "a": { id: { "s": state, "a": attributes } } });
+            let event = serde_json::from_value(event).unwrap();
+            self.app.borrow_mut().handle(HaEvent::Entities(event));
+        }
+
+        fn set_items(&self, sensor: &str, items: &[(&str, &str)]) {
+            let rows: Vec<Value> = items
+                .iter()
+                .map(|(id, name)| json!([id, name, "", cover_url(id)]))
+                .collect();
+            let count = rows.len().to_string();
+            self.set_state(sensor, &count, json!({ "kind": "album", "items": rows }));
+        }
+
+        fn card_id(&self, wall: usize) -> i32 {
+            self.app.borrow().built.as_ref().unwrap().walls[wall].card_id as i32
+        }
+
+        fn search(&self, wall: usize, what: WallSearchAction, key: &str) {
+            let card_id = self.card_id(wall);
+            let actions = self.ui.global::<Actions>();
+            actions.invoke_wall_search(card_id, what, key.into());
+        }
+
+        /// Open the pad of the albums and type "B".
+        fn search_b(&self) {
+            self.search(0, WallSearchAction::Open, "");
+            self.search(0, WallSearchAction::Key, "B");
+        }
+
+        fn tiles(&self, wall: usize) -> Vec<WallTile> {
+            let app = self.app.borrow();
+            app.built.as_ref().unwrap().walls[wall]
+                .tiles
+                .iter()
+                .collect()
+        }
+
+        fn names(&self, wall: usize) -> Vec<String> {
+            self.tiles(wall)
+                .iter()
+                .map(|t| t.name.to_string())
+                .collect()
+        }
+
+        /// Positions of the tiles that show a cover.
+        fn with_cover(&self, wall: usize) -> Vec<usize> {
+            positions(&self.tiles(wall), |t| t.has_cover)
+        }
+
+        /// Positions of the tiles with the now-playing ring.
+        fn current(&self, wall: usize) -> Vec<usize> {
+            positions(&self.tiles(wall), |t| t.current)
+        }
+
+        fn leaf(&self, wall: usize) -> LeafCard {
+            let app = self.app.borrow();
+            let slot = app.built.as_ref().unwrap().walls[wall].slot.as_ref();
+            let mut leaf = LeafCard::default();
+            slot.unwrap().update(|l| leaf = l.clone());
+            leaf
+        }
+
+        fn commands(&mut self) -> Vec<HaCommand> {
+            std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+        }
+
+        /// Tap a tile; the topic and item id published.
+        fn play(&mut self, wall: usize, position: i32) -> (String, String) {
+            self.commands();
+            let card_id = self.card_id(wall);
+            self.app.borrow_mut().wall_play(card_id, position);
+            let calls = self.commands();
+            let [HaCommand::CallService(call)] = &calls[..] else {
+                panic!("not one service call: {calls:?}");
+            };
+            let payload = call.service_data["payload"].as_str().unwrap();
+            let payload: Value = serde_json::from_str(payload).unwrap();
+            let text = |v: &Value| v.as_str().unwrap().to_string();
+            (text(&call.service_data["topic"]), text(&payload["id"]))
+        }
+    }
+
+    fn cover_url(id: &str) -> String {
+        format!("https://x/{id}.jpg")
+    }
+
+    fn positions(tiles: &[WallTile], f: impl Fn(&WallTile) -> bool) -> Vec<usize> {
+        (0..tiles.len()).filter(|&i| f(&tiles[i])).collect()
+    }
+
+    fn published(topic: &str, id: &str) -> (String, String) {
+        (topic.into(), id.into())
+    }
+
+    #[test]
+    fn a_filtered_wall_plays_the_cover_shown() {
+        let mut f = fixture(DASHBOARD);
+        f.search_b();
+        assert_eq!(f.names(0), ["Beta", "Bravo"]);
+        assert_eq!(f.tiles(1).len(), 2, "the other wall is not filtered");
+        assert_eq!(f.leaf(0).subtitle, "2 / 3");
+        assert_eq!(f.play(0, 0), published("a", "a2"));
+        assert_eq!(f.play(0, 1), published("a", "a3"));
+    }
+
+    #[test]
+    fn a_cover_lands_on_its_own_tile() {
+        let mut f = fixture(DASHBOARD);
+        f.search_b();
+        let image = Artwork {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        };
+        let url = cover_url("a3");
+        f.app.borrow_mut().set_cover(url.clone(), Some(image));
+        assert_eq!(f.with_cover(0), [1]);
+        f.search(0, WallSearchAction::Close, "");
+        assert_eq!(f.names(0), ["Alpha", "Beta", "Bravo"]);
+        assert_eq!(f.with_cover(0), [2]);
+        let asked = f
+            .commands()
+            .iter()
+            .filter(|c| matches!(c, HaCommand::FetchCover { url: u, .. } if *u == url))
+            .count();
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn the_ring_follows_the_item() {
+        let f = fixture(DASHBOARD);
+        f.search_b();
+        f.set_state("sensor.np", "Song", json!({ "source_id": "a3" }));
+        assert_eq!(f.current(0), [1]);
+    }
+
+    #[test]
+    fn a_new_list_keeps_the_search() {
+        let mut f = fixture(DASHBOARD);
+        f.search_b();
+        f.set_items("sensor.a", &[("a1", "Alpha"), ("a4", "Blue")]);
+        assert_eq!(f.names(0), ["Blue"]);
+        assert_eq!(f.play(0, 0), published("a", "a4"));
+    }
+
+    #[test]
+    fn a_rebuild_keeps_the_search() {
+        let f = fixture(DASHBOARD);
+        f.search_b();
+        let before = f.card_id(0);
+        f.set_state("input_boolean.x", "on", json!({}));
+        assert_ne!(f.card_id(0), before, "the dashboard is not rebuilt");
+        assert_eq!(f.names(0), ["Beta", "Bravo"]);
+        assert!(f.leaf(0).search_open);
+        assert!(!f.leaf(1).search_open);
+        assert!(
+            f.app.borrow().wall_timer.running(),
+            "the search still resets"
+        );
+    }
+
+    #[test]
+    fn reset_shows_the_whole_wall() {
+        let f = fixture(DASHBOARD);
+        f.search_b();
+        f.app.borrow_mut().reset_wall_searches();
+        assert_eq!(f.tiles(0).len(), 3);
+        assert!(!f.leaf(0).search_open);
+        assert_eq!(f.leaf(0).subtitle, "3");
+    }
+
+    #[test]
+    fn no_box_without_filter_or_items() {
+        let f = fixture(&DASHBOARD.replace("topic: a", "filter: false"));
+        assert!(!f.leaf(0).can_search);
+        assert!(f.leaf(1).can_search);
+        f.set_items("sensor.p", &[]);
+        assert!(!f.leaf(1).can_search);
+    }
+
+    #[test]
+    fn a_cover_found_far_down_is_fetched() {
+        let mut f = fixture(DASHBOARD);
+        let ids: Vec<String> = (0..100).map(|i| format!("n{i}")).collect();
+        let mut items: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "Name")).collect();
+        items.push(("z", "Zed"));
+        f.set_items("sensor.a", &items);
+        // Scrolled down, to positions the filtered wall does not have.
+        let card_id = f.card_id(0);
+        f.app.borrow_mut().wall_visible(card_id, 40, 50);
+        f.commands();
+        f.search(0, WallSearchAction::Open, "");
+        f.search(0, WallSearchAction::Key, "Z");
+        f.app.borrow_mut().wall_visible(card_id, 0, 0);
+        let asked = f.commands();
+        assert!(
+            matches!(&asked[..], [HaCommand::FetchCover { url, .. }] if *url == cover_url("z")),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_search_nobody_can_see_is_ignored() {
+        let f = fixture(&DASHBOARD.replace("topic: a", "filter: false"));
+        f.search_b();
+        f.app
+            .borrow_mut()
+            .wall_search(-1, WallSearchAction::Open, "");
+        assert_eq!(f.tiles(0).len(), 3);
+        assert!(!f.leaf(0).search_open);
+        assert!(!f.app.borrow().wall_timer.running());
+    }
 }

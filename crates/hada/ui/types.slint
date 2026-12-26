@@ -115,6 +115,15 @@ export struct WallTile {
     current: bool,          // playing now
 }
 
+// A key of the cover wall's letter pad; a disabled one would leave no covers.
+export struct WallKey {
+    label: string,
+    enabled: bool,
+}
+
+// What was tapped in the cover wall's search.
+export enum WallSearchAction { open, key, erase, close }
+
 // Graph cards: a tick on an axis (pos 0..1 from the left / bottom) with its label.
 export struct GraphTick {
     pos: float,
@@ -185,6 +194,10 @@ export struct LeafCard {
     tap-toggles: bool,
     markers: [MapMarker],   // map
     tiles: [WallTile],      // cover wall
+    can-search: bool,       // cover wall: show the search box
+    search-open: bool,      // its letter pad is open
+    search-text: string,
+    search-keys: [WallKey],
     aspect: float,          // map: height / width
     hide-state: bool,
     vertical: bool,         // tile: icon, name and state stacked and centred

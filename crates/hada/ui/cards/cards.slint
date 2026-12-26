@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, GraphPlot } from "../types.slint";
+import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
 export global Picker {
@@ -37,6 +37,9 @@ export global Actions {
     callback wall-play(card-id: int, index: int);
     // Cover wall: tiles `first`..=`last` are on screen (Rust fetches their covers).
     callback wall-visible(card-id: int, first: int, last: int);
+    // Cover wall: its search box or letter pad was tapped; `key` is the
+    // character for WallSearchAction.key, else "".
+    callback wall-search(card-id: int, what: WallSearchAction, key: string);
     // Graph card: its plots are `width` px wide (Rust draws the lines for that width).
     callback graph-width(card-id: int, width: float);
     // Sliders report their SliderKind; map it to the matching ActionKind.
