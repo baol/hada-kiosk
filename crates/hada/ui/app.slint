@@ -231,7 +231,10 @@ component Content inherits Flickable {
     // as this one's is to `scroll-y`: a view that got shorter would show empty space.
     property <length> end: root.height - root.content-height;
     property <bool> past-end: root.content-y < root.end;
-    changed past-end => { if (root.past-end) { root.content-y = root.end; } }
+    function stay-in-bounds() { if (root.past-end) { root.content-y = root.end; } }
+    changed past-end => { root.stay-in-bounds(); }
+    // A rotation makes a new Content, which can be past its end from the start.
+    changed end => { root.stay-in-bounds(); }
     body := VerticalLayout {
         width: root.width;
         padding: Theme.pad;

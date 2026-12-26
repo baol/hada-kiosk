@@ -1737,6 +1737,8 @@ views:
         app: Rc<RefCell<App>>,
         commands: UnboundedReceiver<HaCommand>,
         ui: AppWindow,
+        /// Window position of the wall's top, for the taps.
+        wall_y: std::cell::Cell<f32>,
     }
 
     /// The app showing `dashboard`, with three albums in `sensor.a` and two
@@ -1751,7 +1753,13 @@ views:
         let config = hada_core::lovelace::LovelaceConfig::from_yaml_str(dashboard).unwrap();
         app.borrow_mut()
             .set_dashboard(hada_core::normalise::normalise(&config));
-        let f = Fixture { app, commands, ui };
+        let wall_y = std::cell::Cell::new(12.0);
+        let f = Fixture {
+            app,
+            commands,
+            ui,
+            wall_y,
+        };
         f.set_state("input_boolean.x", "off", json!({}));
         f.set_items(
             "sensor.a",
@@ -1840,25 +1848,26 @@ views:
             window.dispatch_event(WindowEvent::PointerReleased { position, button });
         }
 
-        // In `PANEL` the box is 872 px wide from (128, 72), with 13 keys to a row
-        // from 10 px below it.
+        // In `PANEL` the box is 872 px wide from (128, 72), 60 px below the top of
+        // the card, with 13 keys to a row from 10 px below it.
         fn tap_box(&self) {
-            self.tap(400.0, 96.0);
+            self.tap(400.0, self.wall_y.get() + 84.0);
         }
 
         fn tap_erase(&self) {
-            self.tap(922.0, 96.0);
+            self.tap(922.0, self.wall_y.get() + 84.0);
         }
 
         fn tap_close(&self) {
-            self.tap(974.0, 96.0);
+            self.tap(974.0, self.wall_y.get() + 84.0);
         }
 
         fn tap_keys(&self, keys: &str) {
             for key in keys.bytes() {
                 let i = key - b'A';
                 let (column, row) = (f32::from(i % 13), f32::from(i / 13));
-                self.tap(159.0 + column * 67.5, 154.0 + row * 54.0);
+                let y = self.wall_y.get() + 142.0 + row * 54.0;
+                self.tap(159.0 + column * 67.5, y);
             }
         }
 
@@ -2165,6 +2174,9 @@ views:
         f.search(0, WallSearchAction::Open, "");
         f.search(0, WallSearchAction::Key, "Z");
         f.draw();
+        f.search(0, WallSearchAction::Close, "");
+        set_long_wall(&f, 0, 1);
+        f.draw();
         assert_eq!(f.ui.get_scroll_y(), 0.0);
         f.draw();
         assert_eq!(f.ui.get_scroll_y(), 0.0);
@@ -2188,5 +2200,152 @@ views:
             f.draw();
             assert_eq!(f.ui.get_scroll_y(), -5000.0, "{state}, drawn");
         }
+    }
+
+    /// Switches above a wall of 60 albums called "Name" and one "Zed", scrolled
+    /// until the wall is at the top of the window.
+    fn wall_below_switches() -> Fixture {
+        let switches: String = (0..14)
+            .map(|i| format!("          - type: tile\n            entity: switch.s{i}\n"))
+            .collect();
+        let f = fixture(&format!(
+            "
+views:
+  - type: panel
+    cards:
+      - type: vertical-stack
+        cards:
+{switches}          - type: custom:apple-music-wall-card
+            entity: sensor.a
+            topic: a
+"
+        ));
+        for i in 0..14 {
+            f.set_state(&format!("switch.s{i}"), "off", json!({}));
+        }
+        set_long_wall(&f, 60, 1);
+        f.draw();
+        // The end of the view tells where the wall starts.
+        f.ui.set_scroll_y(-99999.0);
+        f.draw();
+        let above = panel_end(11, 0) - f.ui.get_scroll_y();
+        assert!(
+            above > 600.0,
+            "the switches do not fill the window: {above}"
+        );
+        f.ui.set_scroll_y(-above);
+        f.draw();
+        f
+    }
+
+    fn service_calls(f: &mut Fixture) -> usize {
+        let calls = f.commands();
+        let is_call = |c: &&HaCommand| matches!(c, HaCommand::CallService(_));
+        calls.iter().filter(is_call).count()
+    }
+
+    #[test]
+    fn the_pad_stays_under_the_finger() {
+        let mut f = wall_below_switches();
+        let scroll = f.ui.get_scroll_y();
+        f.tap_box();
+        f.draw();
+        for (key, text) in [("Z", "Z"), ("E", "ZE"), ("D", "ZED")] {
+            f.tap_keys(key);
+            f.draw();
+            assert_eq!(f.leaf(0).search_text, text);
+            assert_eq!(f.ui.get_scroll_y(), scroll, "after {text}");
+        }
+        for text in ["ZE", "Z", ""] {
+            f.tap_erase();
+            f.draw();
+            assert_eq!(f.leaf(0).search_text, text);
+            assert_eq!(f.ui.get_scroll_y(), scroll, "back to {text:?}");
+        }
+        assert_eq!(service_calls(&mut f), 0, "a switch was tapped");
+    }
+
+    #[test]
+    fn the_pad_stays_with_its_keys_at_the_top_edge() {
+        let mut f = wall_below_switches();
+        f.tap_box();
+        f.draw();
+        // Only the keys are left on screen: title and box are above the window.
+        f.ui.set_scroll_y(f.ui.get_scroll_y() - 130.0);
+        f.wall_y.set(f.wall_y.get() - 130.0);
+        f.draw();
+        let scroll = f.ui.get_scroll_y();
+        f.tap_keys("Z");
+        f.draw();
+        f.tap_keys("E");
+        f.draw();
+        assert_eq!(f.leaf(0).search_text, "ZE");
+        assert_eq!(f.ui.get_scroll_y(), scroll);
+        assert_eq!(service_calls(&mut f), 0, "a switch was tapped");
+    }
+
+    #[test]
+    fn closing_the_pad_leaves_no_empty_space() {
+        let f = wall_below_switches();
+        let above = -f.ui.get_scroll_y();
+        let close = || f.tap_close();
+        let reset = || f.app.borrow_mut().reset_wall_searches();
+        let ways: [&dyn Fn(); 2] = [&close, &reset];
+        for way in ways {
+            set_long_wall(&f, 60, 1);
+            f.draw();
+            f.ui.set_scroll_y(-above);
+            f.draw();
+            f.tap_box();
+            f.draw();
+            // The list shrinks meanwhile: the open pad holds the view.
+            set_long_wall(&f, 0, 1);
+            f.draw();
+            assert_eq!(f.ui.get_scroll_y(), -above);
+            way();
+            f.draw();
+            assert!(!f.leaf(0).search_open);
+            let end = panel_end(1, 0) - above;
+            assert!((f.ui.get_scroll_y() - end).abs() < 1.0, "{end}");
+        }
+    }
+
+    #[test]
+    fn a_rotated_view_ends_within_its_content() {
+        let f = fixture(PANEL);
+        set_long_wall(&f, 60, 0);
+        crate::headless::prerender(600, 1024).unwrap();
+        f.ui.set_scroll_y(-99999.0);
+        crate::headless::prerender(600, 1024).unwrap();
+        let portrait = f.ui.get_scroll_y();
+        assert!(portrait < panel_end(10, 0) - 100.0, "{portrait}");
+        f.draw();
+        let y = f.ui.get_scroll_y();
+        assert!((y - panel_end(10, 0)).abs() < 1.0, "{portrait} to {y}");
+    }
+
+    #[test]
+    fn a_rotated_view_of_fixed_height_ends_within_its_content() {
+        // Turned to portrait, the window is taller and the cards stay as they are.
+        let cards = "          - type: tile\n            entity: switch.x\n".repeat(30);
+        let f = fixture(&format!(
+            "
+views:
+  - type: panel
+    cards:
+      - type: vertical-stack
+        cards:
+{cards}"
+        ));
+        f.draw();
+        f.ui.set_scroll_y(-99999.0);
+        f.draw();
+        let landscape = f.ui.get_scroll_y();
+        assert!(landscape < -1000.0, "{landscape}");
+        crate::headless::prerender(600, 1024).unwrap();
+        // The bar with the views takes 72 px.
+        let end = landscape - 600.0 + (1024.0 - 72.0);
+        let y = f.ui.get_scroll_y();
+        assert!((y - end).abs() < 1.0, "{landscape} to {y}, not {end}");
     }
 }

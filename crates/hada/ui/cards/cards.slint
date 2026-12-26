@@ -1430,7 +1430,11 @@ export component WallCard inherits Card {
     changed first => { root.report(); }
     changed last => { root.report(); }
     init => { root.report(); }
-    height: root.top + root.grid-h + Theme.pad + (root.card.detail != "" ? 40px : 0px);
+    // With the pad open, a key can leave few covers. A shorter view would scroll back
+    // and move the pad under the finger, so the card stays tall enough to keep the
+    // view still wherever any of the pad is on screen.
+    height: max(root.top + root.grid-h + Theme.pad + (root.card.detail != "" ? 40px : 0px),
+        root.pad-open ? Viewport.height + root.top : 0px);
     // The software renderer keeps a rounded rectangle's clipping in 16 bits, so a
     // card background taller than ~32000 physical px (a wall of hundreds of covers)
     // wraps and panics. Draw the background only around the window instead: its
