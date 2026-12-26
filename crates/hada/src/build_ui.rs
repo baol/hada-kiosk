@@ -1572,6 +1572,7 @@ impl Builder<'_> {
                 topic,
                 tile,
                 names,
+                filter: _,
             } => {
                 leaf.kind = 13;
                 leaf.min = *tile as f32;
