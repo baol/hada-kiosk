@@ -2112,4 +2112,81 @@ views:
         f.tap_keys("A");
         assert_eq!(f.leaf(0).search_text, "A");
     }
+
+    /// `count` albums called "Name", then `zeds` called "Zed".
+    fn set_long_wall(f: &Fixture, count: usize, zeds: usize) {
+        let ids: Vec<String> = (0..count + zeds).map(|i| format!("n{i}")).collect();
+        let name = |i| if i < count { "Name" } else { "Zed" };
+        let items: Vec<(&str, &str)> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (id.as_str(), name(i)))
+            .collect();
+        f.set_items("sensor.a", &items);
+    }
+
+    /// `scroll-y` at the end of `PANEL`, with this many rows of covers and of keys.
+    fn panel_end(rows: usize, key_rows: usize) -> f32 {
+        let pad = if key_rows > 0 { key_rows * 54 + 8 } else { 0 };
+        // View padding, card padding, title, box, pad, covers: 209 px a row, less a gap.
+        let content = 2 * 12 + 2 * 12 + 48 + 58 + pad + rows * 209 - 10;
+        600.0 - content as f32
+    }
+
+    #[test]
+    fn a_shorter_view_scrolls_back_to_its_end() {
+        let f = fixture(PANEL);
+        // 60 covers, 6 to a row; 20 of them are found.
+        set_long_wall(&f, 40, 20);
+        f.draw();
+        f.search(0, WallSearchAction::Open, "");
+        f.draw();
+        let near = |y: f32| (f.ui.get_scroll_y() - y).abs() < 1.0;
+        f.ui.set_scroll_y(panel_end(10, 2));
+        f.draw();
+        assert!(near(panel_end(10, 2)), "{}", f.ui.get_scroll_y());
+        f.search(0, WallSearchAction::Key, "Z");
+        f.draw();
+        assert!(near(panel_end(4, 2)), "{}", f.ui.get_scroll_y());
+        f.app.borrow_mut().reset_wall_searches();
+        f.draw();
+        f.ui.set_scroll_y(-9999.0);
+        f.draw();
+        assert!(near(panel_end(10, 0)), "{}", f.ui.get_scroll_y());
+    }
+
+    #[test]
+    fn a_view_shorter_than_the_window_stays_at_the_top() {
+        let f = fixture(PANEL);
+        set_long_wall(&f, 60, 1);
+        f.draw();
+        f.ui.set_scroll_y(-60.0);
+        f.draw();
+        f.search(0, WallSearchAction::Open, "");
+        f.search(0, WallSearchAction::Key, "Z");
+        f.draw();
+        assert_eq!(f.ui.get_scroll_y(), 0.0);
+        f.draw();
+        assert_eq!(f.ui.get_scroll_y(), 0.0);
+    }
+
+    #[test]
+    fn a_rebuild_keeps_the_scroll_position() {
+        let f = fixture(DASHBOARD);
+        set_long_wall(&f, 300, 0);
+        f.draw();
+        f.ui.set_scroll_y(-5000.0);
+        f.draw();
+        assert_eq!(f.ui.get_scroll_y(), -5000.0, "the wall is not long enough");
+        for state in ["on", "off"] {
+            let before = f.card_id(0);
+            f.set_state("input_boolean.x", state, json!({}));
+            assert_ne!(f.card_id(0), before, "the dashboard is not rebuilt");
+            // What the event loop does before it draws.
+            slint::platform::update_timers_and_animations();
+            assert_eq!(f.ui.get_scroll_y(), -5000.0, "{state}, before drawing");
+            f.draw();
+            assert_eq!(f.ui.get_scroll_y(), -5000.0, "{state}, drawn");
+        }
+    }
 }

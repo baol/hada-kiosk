@@ -227,6 +227,11 @@ component Content inherits Flickable {
     in property <ViewData> view;
     in property <length> avail-width;
     content-height: max(root.height, body.preferred-height);
+    // Slint keeps a Flickable in bounds itself, except when its position is bound,
+    // as this one's is to `scroll-y`: a view that got shorter would show empty space.
+    property <length> end: root.height - root.content-height;
+    property <bool> past-end: root.content-y < root.end;
+    changed past-end => { if (root.past-end) { root.content-y = root.end; } }
     body := VerticalLayout {
         width: root.width;
         padding: Theme.pad;
