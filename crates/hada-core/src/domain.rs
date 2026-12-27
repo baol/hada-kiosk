@@ -1,7 +1,7 @@
 //! Per-domain presentation and control rules (what the HA frontend does in
 //! `common/entity/*` and the tile/entities card code), kept as pure functions.
 
-use crate::model::{ColorControls, Feature, ModeList, ModeStyle};
+use crate::model::{ColorControls, FanSpeedStyle, Feature, ModeList, ModeStyle};
 use crate::state::EntityState;
 use crate::timefmt;
 use crate::translations::Translations;
@@ -557,20 +557,24 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                 .unwrap_or(0.0),
             unit: "%".into(),
         }),
-        Feature::FanSpeed => Control::Slider(SliderSpec {
-            kind: SliderKind::FanPercentage,
-            min: 0.0,
-            max: 100.0,
-            step: st
-                .and_then(|s| s.attr_f64("percentage_step"))
-                .unwrap_or(1.0)
-                .max(1.0),
-            value: st
-                .filter(|s| s.state == "on")
-                .and_then(|s| s.attr_f64("percentage"))
-                .unwrap_or(0.0),
-            unit: "%".into(),
-        }),
+        // As in HA: only for a fan that can set its speed (SET_SPEED).
+        Feature::FanSpeed { style } => match st {
+            Some(s) if domain == "fan" && supported(s) & 1 != 0 => {
+                if fan_speed_style(s, *style) == FanSpeedStyle::Buttons {
+                    Control::ModeButtons
+                } else {
+                    Control::Slider(SliderSpec {
+                        kind: SliderKind::FanPercentage,
+                        min: 0.0,
+                        max: 100.0,
+                        step: fan_step(s),
+                        value: fan_percentage(s).round().max(0.0),
+                        unit: "%".into(),
+                    })
+                }
+            }
+            _ => Control::None,
+        },
         Feature::NumericInput => st
             .map(|s| Control::Slider(number_slider(s)))
             .unwrap_or(Control::None),
@@ -695,6 +699,99 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
         },
         Feature::Unknown(_) => Control::None,
     }
+}
+
+// Fan speeds, as HA's frontend computes them (`src/data/fan.ts`).
+
+/// Fans with up to this many speeds (off included) show buttons by default.
+const FAN_SPEED_COUNT_MAX_FOR_BUTTONS: usize = 6;
+/// Above this many speeds (off included) a fan has no list of speeds.
+const FAN_SPEED_COUNT_MAX_FOR_DISCRETE_SPEEDS: usize = 11;
+
+/// `percentage_step`, 1 when the fan gives none.
+fn fan_step(s: &EntityState) -> f64 {
+    s.attr_f64("percentage_step").unwrap_or(1.0)
+}
+
+/// The fan's percentage while it is on, else 0.
+fn fan_percentage(s: &EntityState) -> f64 {
+    if is_active("fan", &s.state) {
+        s.attr_f64("percentage").unwrap_or(0.0)
+    } else {
+        0.0
+    }
+}
+
+/// The number of speeds, off included.
+pub fn fan_speed_count(s: &EntityState) -> usize {
+    let n = (100.0 / fan_step(s)).round();
+    if n.is_finite() && n >= 0.0 {
+        n as usize + 1
+    } else {
+        usize::MAX
+    }
+}
+
+/// The fan's speeds, off first: off/on, off/low/high, off/low/medium/high,
+/// else off and numbers; `None` for more than 11 speeds.
+pub fn fan_speeds(s: &EntityState) -> Option<Vec<String>> {
+    let named: &[&str] = match fan_speed_count(s) {
+        2 => &["off", "on"],
+        3 => &["off", "low", "high"],
+        4 => &["off", "low", "medium", "high"],
+        n if n <= FAN_SPEED_COUNT_MAX_FOR_DISCRETE_SPEEDS => {
+            return Some(
+                std::iter::once("off".to_string())
+                    .chain((1..n).map(|i| i.to_string()))
+                    .collect(),
+            )
+        }
+        _ => return None,
+    };
+    Some(named.iter().map(|s| s.to_string()).collect())
+}
+
+/// Buttons or slider: `style` when the fan allows the choice (3 to 11
+/// speeds), else buttons up to 6 speeds.
+pub fn fan_speed_style(s: &EntityState, style: Option<FanSpeedStyle>) -> FanSpeedStyle {
+    let n = fan_speed_count(s);
+    match style {
+        Some(st) if (3..=FAN_SPEED_COUNT_MAX_FOR_DISCRETE_SPEEDS).contains(&n) => st,
+        _ if n <= FAN_SPEED_COUNT_MAX_FOR_BUTTONS => FanSpeedStyle::Buttons,
+        _ => FanSpeedStyle::Slider,
+    }
+}
+
+/// The current speed: the percentage over the step, rounded ("off" past the list).
+pub fn fan_current_speed(s: &EntityState) -> String {
+    let i = (fan_percentage(s) / fan_step(s)).round();
+    fan_speeds(s)
+        .and_then(|v| (i >= 0.0).then(|| v.get(i as usize).cloned()).flatten())
+        .unwrap_or_else(|| "off".into())
+}
+
+/// The percentage `fan.set_percentage` gets for a speed: its place times the step.
+pub fn fan_speed_percentage(s: &EntityState, speed: &str) -> f64 {
+    fan_speeds(s)
+        .and_then(|v| v.iter().position(|x| x == speed))
+        .map(|i| (i as f64 * fan_step(s)).floor())
+        .unwrap_or(0.0)
+}
+
+/// A speed's icon; `None` for a numbered speed (shown as its number).
+pub fn fan_speed_icon(s: &EntityState, speed: &str) -> Option<&'static str> {
+    match speed {
+        "on" => return Some("mdi:fan"),
+        "off" => return Some("mdi:fan-off"),
+        _ if speed.parse::<f64>().is_ok() => return None,
+        _ => {}
+    }
+    let i = fan_speeds(s)
+        .and_then(|v| v.iter().position(|x| x == speed))
+        .unwrap_or(1);
+    ["mdi:fan-speed-1", "mdi:fan-speed-2", "mdi:fan-speed-3"]
+        .get(i.wrapping_sub(1))
+        .copied()
 }
 
 fn supported(s: &EntityState) -> u64 {
@@ -1161,5 +1258,83 @@ mod tests {
         assert_eq!(unit_of(0.0, 100.0, Some("%")), "%");
         assert_eq!(unit_of(-80.0, 18.0, Some("dB")), " dB");
         assert_eq!(unit_of(5.0, 30.0, Some("°C")), "°C");
+    }
+
+    fn fan(state: &str, pct: f64, step: f64) -> EntityState {
+        EntityState::new(state)
+            .with_attr("supported_features", json!(1))
+            .with_attr("percentage", json!(pct))
+            .with_attr("percentage_step", json!(step))
+    }
+
+    #[test]
+    fn fan_speeds_as_in_ha() {
+        let three = fan("on", 33.0, 100.0 / 3.0);
+        assert_eq!(fan_speed_count(&three), 4);
+        assert_eq!(
+            fan_speeds(&three).unwrap(),
+            ["off", "low", "medium", "high"]
+        );
+        // 33 / 33.3 rounds to the first speed.
+        assert_eq!(fan_current_speed(&three), "low");
+        assert_eq!(fan_speed_percentage(&three, "medium"), 66.0);
+        assert_eq!(fan_speed_percentage(&three, "off"), 0.0);
+        assert_eq!(fan_speed_icon(&three, "off"), Some("mdi:fan-off"));
+        assert_eq!(fan_speed_icon(&three, "high"), Some("mdi:fan-speed-3"));
+        // Off: the off button, whatever the percentage left behind.
+        assert_eq!(fan_current_speed(&fan("off", 33.0, 100.0 / 3.0)), "off");
+
+        let two = fan("on", 50.0, 50.0);
+        assert_eq!(fan_speeds(&two).unwrap(), ["off", "low", "high"]);
+        assert_eq!(fan_speed_icon(&two, "high"), Some("mdi:fan-speed-2"));
+        assert_eq!(fan_speeds(&fan("on", 100.0, 100.0)).unwrap(), ["off", "on"]);
+        assert_eq!(
+            fan_speed_icon(&fan("on", 100.0, 100.0), "on"),
+            Some("mdi:fan")
+        );
+
+        // More speeds are numbered, and have no icon.
+        let five = fan("on", 40.0, 20.0);
+        assert_eq!(fan_speeds(&five).unwrap(), ["off", "1", "2", "3", "4", "5"]);
+        assert_eq!(fan_current_speed(&five), "2");
+        assert_eq!(fan_speed_icon(&five, "2"), None);
+        assert_eq!(fan_speed_percentage(&five, "5"), 100.0);
+        // Past 11 speeds: no list; a fan without a step has 101.
+        assert_eq!(fan_speeds(&fan("on", 40.0, 5.0)), None);
+        assert_eq!(fan_speed_count(&EntityState::new("on")), 101);
+    }
+
+    #[test]
+    fn fan_speed_buttons_or_slider() {
+        use FanSpeedStyle::*;
+        let f = |step| fan("on", 0.0, step);
+        // Default: buttons up to 6 speeds (off included).
+        assert_eq!(fan_speed_style(&f(20.0), None), Buttons);
+        assert_eq!(fan_speed_style(&f(100.0 / 6.0), None), Slider);
+        // `style` counts between 3 and 11 speeds only.
+        assert_eq!(fan_speed_style(&f(10.0), Some(Buttons)), Buttons);
+        assert_eq!(fan_speed_style(&f(20.0), Some(Slider)), Slider);
+        assert_eq!(fan_speed_style(&f(100.0), Some(Slider)), Buttons);
+        assert_eq!(fan_speed_style(&f(5.0), Some(Buttons)), Slider);
+
+        let feature = Feature::FanSpeed { style: None };
+        assert_eq!(
+            feature_control("fan.f", &feature, Some(&f(100.0 / 3.0))),
+            Control::ModeButtons
+        );
+        match feature_control("fan.f", &feature, Some(&fan("on", 42.4, 1.0))) {
+            Control::Slider(sl) => assert_eq!((sl.value, sl.step), (42.0, 1.0)),
+            other => panic!("{other:?}"),
+        }
+        // As in HA: nothing without SET_SPEED, or for another domain.
+        let no_speed = f(20.0).with_attr("supported_features", json!(0));
+        assert_eq!(
+            feature_control("fan.f", &feature, Some(&no_speed)),
+            Control::None
+        );
+        assert_eq!(
+            feature_control("light.l", &feature, Some(&f(20.0))),
+            Control::None
+        );
     }
 }
