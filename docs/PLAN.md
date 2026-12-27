@@ -161,10 +161,6 @@ it. A relative `url_path` is joined to the Home Assistant address.
 ### P3.4 `assist` actions — todo
 No voice yet: keep it a no-op that logs.
 
-### P3.5 Cover wall search — doing (`feat/cover-wall-search`)
-The browser card's search box (`filter`), with a letter pad instead of a
-keyboard: [design](design/cover-wall-search.md).
-
 ## Out of scope
 
 Not to be picked up; listed so nobody adds them again.
