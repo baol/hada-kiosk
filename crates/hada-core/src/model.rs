@@ -366,7 +366,11 @@ pub enum Feature {
     CoverTilt,
     CoverTiltPosition,
     LightBrightness,
-    FanSpeed,
+    /// `fan-speed`: a button per speed or a slider (`style:`, else HA's
+    /// default for the fan's number of speeds).
+    FanSpeed {
+        style: Option<FanSpeedStyle>,
+    },
     NumericInput,
     TargetTemperature,
     UpdateActions,
@@ -505,6 +509,13 @@ impl ModeList {
             .and_then(|i| Self::ALL.get(i).copied())
             .unwrap_or(ModeList::Select)
     }
+}
+
+/// How `fan-speed` shows the speeds (`style:`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FanSpeedStyle {
+    Buttons,
+    Slider,
 }
 
 /// How a mode feature shows its modes (`style:`).

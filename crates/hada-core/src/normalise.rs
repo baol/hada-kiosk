@@ -784,7 +784,13 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         "cover-tilt" => Feature::CoverTilt,
         "cover-tilt-position" => Feature::CoverTiltPosition,
         "light-brightness" => Feature::LightBrightness,
-        "fan-speed" => Feature::FanSpeed,
+        "fan-speed" => Feature::FanSpeed {
+            style: match f.style.as_deref() {
+                Some("buttons") => Some(FanSpeedStyle::Buttons),
+                Some("slider") => Some(FanSpeedStyle::Slider),
+                _ => None,
+            },
+        },
         "numeric-input" => Feature::NumericInput,
         "target-temperature" => Feature::TargetTemperature,
         "update-actions" => Feature::UpdateActions,

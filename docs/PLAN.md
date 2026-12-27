@@ -22,7 +22,7 @@ them.
 
 ### P1.1 Missing tile features — partial
 Supported: toggle, cover open/close, position, tilt and tilt position, light
-brightness, fan speed, numeric input, target temperature, update actions,
+brightness, fan speed (buttons or slider, `style:`), numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
 swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
 modes to show), target humidity, light colour temperature, light colour

@@ -2229,6 +2229,31 @@ pub fn fill_feature(
             .collect();
         f.buttons = ModelRc::new(VecModel::from(buttons));
     }
+    // fan-speed as buttons: one per speed, off first; a tap sends the
+    // speed's percentage (`value`) as the slider does.
+    if let (Control::ModeButtons, Feature::FanSpeed { .. }, Some(s)) = (&control, feature, st) {
+        f.slider_kind = SliderKind::FanPercentage;
+        let current = domain::fan_current_speed(s);
+        let buttons: Vec<ModeButton> = domain::fan_speeds(s)
+            .unwrap_or_default()
+            .iter()
+            .map(|speed| {
+                let icon = domain::fan_speed_icon(s, speed);
+                ModeButton {
+                    glyph: icon.map(glyph_str).unwrap_or_default(),
+                    label: if icon.is_none() {
+                        speed.as_str().into()
+                    } else {
+                        SharedString::new()
+                    },
+                    value: domain::fan_speed_percentage(s, speed).to_string().into(),
+                    selected: *speed == current,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        f.buttons = ModelRc::new(VecModel::from(buttons));
+    }
     if let Feature::Button { action_name } = feature {
         f.label = action_name.as_deref().unwrap_or("").into();
     }
@@ -2296,6 +2321,44 @@ mod tests {
     use super::*;
     use hada_core::timefmt::LOCALE_IT;
     use serde_json::json;
+
+    #[test]
+    fn fan_speed_buttons() {
+        let entity = EntityRef::new("fan.f");
+        let feature = Feature::FanSpeed { style: None };
+        let fan = |step: f64| {
+            EntityState::new("on")
+                .with_attr("supported_features", json!(1))
+                .with_attr("percentage", json!(40))
+                .with_attr("percentage_step", json!(step))
+        };
+        let mut f = FeatureData::default();
+        let fill = |f: &mut FeatureData, s: &EntityState| {
+            fill_feature(
+                f,
+                &entity,
+                &feature,
+                Some(s),
+                &IconResolver::default(),
+                None,
+            )
+        };
+        fill(&mut f, &fan(100.0 / 3.0));
+        assert_eq!(f.kind, ControlKind::ModeButtons);
+        assert_eq!(f.slider_kind, SliderKind::FanPercentage);
+        let b: Vec<ModeButton> = f.buttons.iter().collect();
+        let values: Vec<&str> = b.iter().map(|b| b.value.as_str()).collect();
+        assert_eq!(values, ["0", "33", "66", "100"]);
+        assert_eq!(b[0].glyph, glyph_str("mdi:fan-off"));
+        assert!(b[1].selected && !b[2].selected && b[1].label.is_empty());
+        // Numbered speeds show their number instead of an icon.
+        fill(&mut f, &fan(20.0));
+        let b: Vec<ModeButton> = f.buttons.iter().collect();
+        assert_eq!(b.len(), 6);
+        assert_eq!((b[2].label.as_str(), b[2].glyph.as_str()), ("2", ""));
+        assert!(b[2].selected);
+        assert_eq!(b[5].value, "100");
+    }
 
     #[test]
     fn volume_feature_follows_the_player() {

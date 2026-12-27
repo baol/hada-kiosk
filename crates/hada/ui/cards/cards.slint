@@ -406,6 +406,8 @@ component FeatureRow {
             spacing: 6px;
             for b in root.feature.buttons: IconButton {
                 glyph: b.glyph;
+                // fan-speed: a numbered speed shows its number.
+                label: b.glyph == "" ? b.label : "";
                 compact: true;
                 // Five or six modes fit a narrow tile.
                 min-width: 32px;
@@ -413,7 +415,14 @@ component FeatureRow {
                 accent: b.selected;
                 selected: b.selected;
                 enabled: root.feature.available;
-                clicked => { Actions.set-mode(root.feature.entity-id, root.feature.mode-list, b.value); }
+                clicked => {
+                    if (root.feature.slider-kind == SliderKind.fan-percentage) {
+                        // fan-speed: `value` is the speed's percentage.
+                        Actions.action(root.feature.entity-id, ActionKind.set-fan, b.value.to-float(), root.card-id);
+                    } else {
+                        Actions.set-mode(root.feature.entity-id, root.feature.mode-list, b.value);
+                    }
+                }
             }
         }
         if root.feature.kind == ControlKind.install: IconButton {

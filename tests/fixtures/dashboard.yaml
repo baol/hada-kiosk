@@ -473,6 +473,10 @@ views:
               - type: light-color-favorites
               - type: light-color
               - type: light-effect
+          - type: tile
+            entity: fan.air_purifier
+            features:
+              - type: fan-speed
       - type: grid
         cards:
           - type: tile
