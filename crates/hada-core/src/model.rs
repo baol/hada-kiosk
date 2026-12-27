@@ -230,6 +230,8 @@ pub enum CardKind {
         tile: u32,
         /// Name and artist under the covers.
         names: bool,
+        /// A search box above the covers.
+        filter: bool,
     },
     /// `area` card: an area's picture (or icon), name, temperature and
     /// humidity, and toggles for its lights, switches and fans. The entities

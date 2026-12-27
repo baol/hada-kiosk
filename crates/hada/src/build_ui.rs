@@ -12,6 +12,7 @@ use hada_core::model::*;
 use hada_core::state::{EntityState, StateStore};
 use hada_core::timefmt::Locale;
 use hada_core::translations::Translations;
+use hada_core::wall_search::WallSearch;
 use hada_core::weather::{self, ForecastItem};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::collections::HashMap;
@@ -102,10 +103,11 @@ pub enum RowRef {
 }
 
 /// A cover wall (`custom:apple-music-wall-card`). Its tiles are rebuilt only
-/// when the `items` list changes; covers are fetched for the tiles on screen.
+/// when the `items` list or the search changes; covers are fetched for the tiles on screen.
 pub struct WallCard {
     pub card_id: usize,
     pub slot: Option<CardSlot>,
+    /// The items shown: the one at a position is `items[search.shown()[position]]`.
     pub tiles: Rc<VecModel<crate::WallTile>>,
     pub entity: EntityRef,
     pub now_playing: EntityRef,
@@ -119,6 +121,9 @@ pub struct WallCard {
     pub visible: Option<(usize, usize)>,
     /// `items` has been read at least once.
     pub filled: bool,
+    /// The card may show its search box.
+    pub filter: bool,
+    pub search: WallSearch,
 }
 
 /// A map card: the app fits a view around its entities, asks the network thread
@@ -1572,6 +1577,7 @@ impl Builder<'_> {
                 topic,
                 tile,
                 names,
+                filter,
             } => {
                 leaf.kind = 13;
                 leaf.min = *tile as f32;
@@ -1597,6 +1603,8 @@ impl Builder<'_> {
                     current: None,
                     visible: None,
                     filled: false,
+                    filter: *filter,
+                    search: WallSearch::default(),
                 });
             }
             CardKind::Area { area } => {

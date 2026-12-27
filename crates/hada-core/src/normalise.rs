@@ -665,8 +665,8 @@ pub fn card(c: &CardConfig) -> CardNode {
             let id = c.entity.clone().unwrap_or_default();
             let now_playing =
                 text("now_playing").unwrap_or_else(|| wall::DEFAULT_NOW_PLAYING.into());
-            // `filter` (a search box) needs a keyboard and `max_height` scrolls
-            // inside the card in a browser; on a kiosk the whole view scrolls.
+            // `max_height` scrolls inside the card in a browser; on a kiosk the
+            // whole view scrolls.
             (
                 CardKind::CoverWall {
                     entity: entity_ref(&id, &c.name, &c.icon),
@@ -683,6 +683,11 @@ pub fn card(c: &CardConfig) -> CardNode {
                     names: c
                         .extra
                         .get("names")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true),
+                    filter: c
+                        .extra
+                        .get("filter")
                         .and_then(|v| v.as_bool())
                         .unwrap_or(true),
                 },
@@ -1247,6 +1252,7 @@ views:
                 topic: "apple-music-mqtt/apple_music/play/set".into(),
                 tile: 120,
                 names: true,
+                filter: true,
             }
         );
         let ids = d.entity_ids();
@@ -1265,6 +1271,8 @@ views:
         filter: false
       - type: custom:something-else
         entity: sensor.x
+      - type: custom:apple-music-wall-card
+        entity: sensor.apple_music_albums
 "#;
         let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
         let Layout::Masonry(cards) = &d.views[0].layout else {
@@ -1278,9 +1286,14 @@ views:
                 topic: "music/play".into(),
                 tile: 90,
                 names: false,
+                filter: false,
             }
         );
         assert!(matches!(cards[1].kind, CardKind::Unsupported { .. }));
+        assert!(matches!(
+            cards[2].kind,
+            CardKind::CoverWall { filter: true, .. }
+        ));
     }
 
     #[test]

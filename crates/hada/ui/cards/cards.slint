@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, GraphPlot } from "../types.slint";
+import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
 export global Picker {
@@ -37,6 +37,9 @@ export global Actions {
     callback wall-play(card-id: int, index: int);
     // Cover wall: tiles `first`..=`last` are on screen (Rust fetches their covers).
     callback wall-visible(card-id: int, first: int, last: int);
+    // Cover wall: its search box or letter pad was tapped; `key` is the
+    // character for WallSearchAction.key, else "".
+    callback wall-search(card-id: int, what: WallSearchAction, key: string);
     // Graph card: its plots are `width` px wide (Rust draws the lines for that width).
     callback graph-width(card-id: int, width: float);
     // Sliders report their SliderKind; map it to the matching ActionKind.
@@ -1369,6 +1372,26 @@ component WallTileView {
     }
 }
 
+// ⌫ and ✕, at the right end of the cover wall's search box while it is open.
+component SearchButton {
+    in property <string> glyph;
+    callback clicked();
+    width: 52px;
+    height: 48px;
+    // Inside the box's border.
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: root.width - 2px;
+        height: root.height - 2px;
+        border-radius: 9px;
+        background: ta.pressed ? Theme.pressed : transparent;
+    }
+    Rectangle { x: 0; y: 1px; width: 1px; height: root.height - 2px; background: Theme.divider; }
+    Icon { glyph: root.glyph; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 // `custom:apple-music-wall-card`: tiles placed by index (no layout to solve, so
 // a long wall stays cheap). Only rows near the screen draw their content, and
 // Rust is told which tiles are on screen to fetch their covers.
@@ -1378,6 +1401,19 @@ export component WallCard inherits Card {
     property <length> head: 48px;
     property <length> min-tile: max(48px, root.card.min * 1px);
     property <length> inner: root.width - 2 * Theme.pad;
+    // The search box, and its letter pad while open. A wall can turn empty with
+    // its search open: then it has neither.
+    property <bool> pad-open: root.card.can-search && root.card.search-open;
+    property <length> search-h: root.card.can-search ? 58px : 0px;
+    property <length> key-gap: 6px;
+    property <length> key-pitch: 48px + root.key-gap;
+    // The most to a row that leaves each key at least 48 px wide.
+    property <int> key-cols: root.inner >= 696px ? 13 : root.inner >= 480px ? 9 : root.inner >= 372px ? 7 : 6;
+    property <length> key-w: (root.inner - (root.key-cols - 1) * root.key-gap) / root.key-cols;
+    property <int> key-rows: ceil(root.card.search-keys.length / root.key-cols);
+    property <length> pad-h: root.pad-open ? root.key-rows * root.key-pitch + 8px : 0px;
+    // Where the covers start.
+    property <length> top: Theme.pad + root.head + root.search-h + root.pad-h;
     property <int> cols: max(1, floor((root.inner + root.gap) / (root.min-tile + root.gap)));
     property <length> tile-w: (root.inner - (root.cols - 1) * root.gap) / root.cols;
     property <length> tile-h: root.tile-w + (root.card.show-name ? 62px : 0px);
@@ -1385,7 +1421,7 @@ export component WallCard inherits Card {
     property <int> rows: ceil(root.card.tiles.length / root.cols);
     property <length> grid-h: root.rows > 0 ? root.rows * root.pitch - root.gap : 0px;
     // Window position of the first row: rows above the window or below it are off screen.
-    property <length> grid-top: root.absolute-position.y + Theme.pad + root.head;
+    property <length> grid-top: root.absolute-position.y + root.top;
     property <int> first-row: max(0, floor(-root.grid-top / root.pitch));
     property <int> last-row: min(root.rows - 1, floor((Viewport.height - root.grid-top) / root.pitch));
     property <int> first: root.first-row * root.cols;
@@ -1394,7 +1430,11 @@ export component WallCard inherits Card {
     changed first => { root.report(); }
     changed last => { root.report(); }
     init => { root.report(); }
-    height: Theme.pad * 2 + root.head + root.grid-h + (root.card.detail != "" ? 40px : 0px);
+    // With the pad open, a key can leave few covers. A shorter view would scroll back
+    // and move the pad under the finger, so the card stays tall enough to keep the
+    // view still wherever any of the pad is on screen.
+    height: max(root.top + root.grid-h + Theme.pad + (root.card.detail != "" ? 40px : 0px),
+        root.pad-open ? Viewport.height + root.top : 0px);
     // The software renderer keeps a rounded rectangle's clipping in 16 bits, so a
     // card background taller than ~32000 physical px (a wall of hundreds of covers)
     // wraps and panics. Draw the background only around the window instead: its
@@ -1427,16 +1467,84 @@ export component WallCard inherits Card {
     }
     if root.card.detail != "": Text {
         x: Theme.pad;
-        y: Theme.pad + root.head;
+        y: root.top;
         width: root.inner;
         height: 32px;
         text: root.card.detail;
         color: Theme.text-dim;
         vertical-alignment: center;
     }
+    if root.card.can-search: Rectangle {
+        x: Theme.pad;
+        y: Theme.pad + root.head;
+        width: root.inner;
+        height: 48px;
+        background: Theme.card-raised;
+        border-radius: 10px;
+        border-width: root.pad-open ? 1px : 0px;
+        border-color: Theme.accent;
+        TouchArea {
+            enabled: !root.pad-open;
+            clicked => { Actions.wall-search(root.card.card-id, WallSearchAction.open, ""); }
+        }
+        Icon { x: 13px; glyph: "\u{F0349}"; size: 20px; color: Theme.text-dim; }  // magnify
+        if !root.pad-open: Text {
+            x: 47px;
+            text: "Search";
+            color: Theme.text-dim;
+            font-size: Theme.font-m;
+        }
+        if root.pad-open: Text {
+            x: 47px;
+            width: self.text == "" ? 0px : min(self.preferred-width, parent.width - self.x - 2 * 52px - 12px);
+            text: root.card.search-text;
+            color: Theme.text;
+            font-size: Theme.font-l;
+            overflow: elide;
+            // Caret.
+            Rectangle { x: parent.width + 2px; width: 2px; height: 22px; background: Theme.accent; }
+        }
+        if root.pad-open: SearchButton {
+            x: parent.width - 2 * self.width;
+            y: 0;
+            glyph: "\u{F0B5C}";  // backspace
+            clicked => { Actions.wall-search(root.card.card-id, WallSearchAction.erase, ""); }
+        }
+        if root.pad-open: SearchButton {
+            x: parent.width - self.width;
+            y: 0;
+            glyph: "\u{F0156}";  // close
+            clicked => { Actions.wall-search(root.card.card-id, WallSearchAction.close, ""); }
+        }
+    }
+    if root.pad-open: Rectangle {
+        x: Theme.pad;
+        y: Theme.pad + root.head + root.search-h;
+        width: root.inner;
+        height: root.pad-h;
+        for k[i] in root.card.search-keys: Rectangle {
+            x: mod(i, root.key-cols) * (root.key-w + root.key-gap);
+            y: floor(i / root.key-cols) * root.key-pitch;
+            width: root.key-w;
+            height: 48px;
+            border-radius: 8px;
+            // Dimmed keys recede into the card.
+            background: !k.enabled ? Theme.card-raised.with-alpha(0.45) : key-ta.pressed ? Theme.primary : Theme.pressed;
+            Text {
+                text: k.label;
+                color: k.enabled ? Theme.text : Theme.text-faint.with-alpha(0.7);
+                font-size: 18px;
+                font-weight: 500;
+            }
+            key-ta := TouchArea {
+                enabled: k.enabled;
+                clicked => { Actions.wall-search(root.card.card-id, WallSearchAction.key, k.label); }
+            }
+        }
+    }
     for t[i] in root.card.tiles: WallTileView {
         x: Theme.pad + mod(i, root.cols) * (root.tile-w + root.gap);
-        y: Theme.pad + root.head + floor(i / root.cols) * root.pitch;
+        y: root.top + floor(i / root.cols) * root.pitch;
         width: root.tile-w;
         height: root.tile-h;
         tile: t;

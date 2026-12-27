@@ -24,6 +24,7 @@ pub mod timefmt;
 pub mod translations;
 pub mod visibility;
 pub mod wall;
+pub mod wall_search;
 pub mod weather;
 
 pub use actions::{Action, EntityAction, ServiceCall};

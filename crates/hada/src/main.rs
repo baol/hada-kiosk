@@ -97,6 +97,9 @@ struct Cli {
     /// `climate.x:preset` (hvac, preset, fan, swing, swing_horizontal) `light.x:effect` or `media_player.x:source` (sound_mode) for a mode list
     #[arg(long, hide = true)]
     open_select: Option<String>,
+    /// --screenshot: open the search of the first cover wall and type this text (may be empty)
+    #[arg(long, hide = true)]
+    wall_search: Option<String>,
     /// --screenshot: images standing in for cover-wall covers (each URL gets one of them)
     #[arg(long, hide = true)]
     covers: Option<PathBuf>,
@@ -230,6 +233,7 @@ fn main() -> anyhow::Result<()> {
             entity_registry: cli.entity_registry.as_deref(),
             artwork: &cli.artwork,
             open_select: cli.open_select.as_deref(),
+            wall_search: cli.wall_search.as_deref(),
             covers: cli.covers.as_deref(),
             scroll: cli.scroll,
         };
@@ -275,6 +279,7 @@ struct Fixtures<'a> {
     entity_registry: Option<&'a Path>,
     artwork: &'a [String],
     open_select: Option<&'a str>,
+    wall_search: Option<&'a str>,
     covers: Option<&'a Path>,
     scroll: f32,
 }
@@ -300,6 +305,7 @@ fn screenshot(
         entity_registry,
         artwork,
         open_select,
+        wall_search,
         covers,
         scroll,
     } = fixtures;
@@ -452,6 +458,9 @@ fn screenshot(
             ),
         };
         app.borrow_mut().open_select(id, list);
+    }
+    if let Some(text) = wall_search {
+        app.borrow_mut().search_first_wall(text)?;
     }
     // Cover walls ask for the covers on screen once drawn: answer from --covers.
     // Drawn once at the top and once scrolled, as a scroll on the device would.
