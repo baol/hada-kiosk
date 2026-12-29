@@ -289,7 +289,7 @@ pub fn line_path(
         use std::fmt::Write;
         let _ = write!(out, "{cmd}{px:.1} {py:.1} ");
     };
-    for &(t, v) in reduce(points, x).iter() {
+    for &(t, v) in reduce(points, x, bw).iter() {
         if !v.is_finite() {
             if step {
                 if let Some((_, lv)) = last {
@@ -322,14 +322,15 @@ pub fn line_path(
     out.trim_end().to_string()
 }
 
-/// At most about 2 points per 1/400 of the axis: long histories keep each
-/// bucket's first, lowest, highest and last value, in time order.
-fn reduce(points: &[(f64, f64)], x: &Axis) -> Vec<(f64, f64)> {
-    const BUCKETS: f64 = 400.0;
-    if points.len() <= 4 * BUCKETS as usize {
+/// At most 4 points per 2 px of a plot `plot_width` px wide (lines are 2 px
+/// thick): long histories keep each bucket's first, lowest, highest and last
+/// value, in time order. Drawing takes as long as there are points.
+fn reduce(points: &[(f64, f64)], x: &Axis, plot_width: f64) -> Vec<(f64, f64)> {
+    let buckets = (plot_width / 2.0).clamp(50.0, 400.0).round();
+    if points.len() <= 4 * buckets as usize {
         return points.to_vec();
     }
-    let width = (x.hi - x.lo) / BUCKETS;
+    let width = (x.hi - x.lo) / buckets;
     let mut out = Vec::new();
     let mut bucket: Vec<(f64, f64)> = Vec::new();
     let mut key = f64::NAN;
@@ -434,6 +435,27 @@ mod tests {
 
     fn labels(a: &Axis) -> Vec<&str> {
         a.ticks.iter().map(|t| t.label.as_str()).collect()
+    }
+
+    #[test]
+    fn long_histories_have_points_for_the_width_and_keep_their_peaks() {
+        let x = Axis {
+            lo: 0.0,
+            hi: 20_000.0,
+            ticks: Vec::new(),
+        };
+        let mut points: Vec<(f64, f64)> = (0..20_000)
+            .map(|i| (f64::from(i), f64::from(i % 7)))
+            .collect();
+        points[12_345].1 = 99.0;
+        points[4_321].1 = -99.0;
+        for (width, most) in [(300.0, 600), (600.0, 1200), (4000.0, 1600)] {
+            let kept = reduce(&points, &x, width);
+            assert!(kept.len() <= most + 4, "{} at {width} px", kept.len());
+            assert!(kept.contains(&(12_345.0, 99.0)));
+            assert!(kept.contains(&(4_321.0, -99.0)));
+            assert!(kept.is_sorted_by(|a, b| a.0 < b.0));
+        }
     }
 
     #[test]
@@ -563,7 +585,7 @@ mod tests {
         let many: Vec<(f64, f64)> = (0..10_000)
             .map(|i| (i as f64 / 100.0, if i == 5000 { 99.0 } else { 1.0 }))
             .collect();
-        let r = reduce(&many, &x);
+        let r = reduce(&many, &x, 800.0);
         assert!(r.len() < 2000);
         assert!(r.iter().any(|p| p.1 == 99.0));
     }

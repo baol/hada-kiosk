@@ -41,19 +41,44 @@ pub enum CardSlot {
 impl CardSlot {
     pub fn update(&self, f: impl FnOnce(&mut LeafCard)) {
         match self {
-            CardSlot::Card(m, i) => {
-                if let Some(mut c) = m.row_data(*i) {
-                    f(&mut c.leaf);
-                    m.set_row_data(*i, c);
-                }
-            }
-            CardSlot::Leaf(m, i) => {
-                if let Some(mut l) = m.row_data(*i) {
-                    f(&mut l);
-                    m.set_row_data(*i, l);
-                }
-            }
+            CardSlot::Card(m, i) => update_row(m, *i, |c| f(&mut c.leaf)),
+            CardSlot::Leaf(m, i) => update_row(m, *i, f),
         }
+    }
+}
+
+/// Rewrite one row of a model, if that changes it: Slint lays out and repaints
+/// around every row that is set, even to what it already was.
+pub fn update_row<T: Clone + PartialEq + 'static>(
+    model: &VecModel<T>,
+    index: usize,
+    f: impl FnOnce(&mut T),
+) {
+    let Some(old) = model.row_data(index) else {
+        return;
+    };
+    let mut new = old.clone();
+    f(&mut new);
+    if new != old {
+        model.set_row_data(index, new);
+    }
+}
+
+/// The image of a card, marker or tile that has none. Slint's own empty image is
+/// not equal to itself, so a card holding it would count as changed every time.
+pub fn no_image() -> slint::Image {
+    thread_local! {
+        static BLANK: slint::Image =
+            slint::Image::from_rgba8(slint::SharedPixelBuffer::new(1, 1));
+    }
+    BLANK.with(Clone::clone)
+}
+
+/// Put `rows` in `model`, unless it holds them already: models compare by
+/// identity, so a new one with the same rows counts as a change.
+pub fn set_rows<T: Clone + PartialEq + 'static>(model: &mut ModelRc<T>, rows: Vec<T>) {
+    if model.row_count() != rows.len() || !model.iter().eq(rows.iter().cloned()) {
+        *model = ModelRc::new(VecModel::from(rows));
     }
 }
 
@@ -1009,6 +1034,7 @@ impl Builder<'_> {
                     title: c.title.as_deref().unwrap_or("").into(),
                     card_id: card_id as i32,
                     header_toggle: -1,
+                    artwork: no_image(),
                     rows: ModelRc::new(VecModel::from(Vec::<RowData>::new())),
                     features: ModelRc::new(VecModel::from(Vec::<FeatureData>::new())),
                     ..LeafCard::default()
@@ -1052,6 +1078,7 @@ impl Builder<'_> {
             title: c.title.as_deref().unwrap_or("").into(),
             card_id: card_id as i32,
             header_toggle: -1,
+            artwork: no_image(),
             rows: ModelRc::from(rows_model.clone()),
             features: ModelRc::from(features_model.clone()),
             show_name: true,
@@ -2153,7 +2180,7 @@ pub fn fill_favorites(
     if colors.is_empty() {
         f.kind = ControlKind::None;
     }
-    f.colors = ModelRc::new(VecModel::from(colors));
+    set_rows(&mut f.colors, colors);
 }
 
 pub fn fill_feature(
@@ -2227,7 +2254,7 @@ pub fn fill_feature(
                 ..Default::default()
             })
             .collect();
-        f.buttons = ModelRc::new(VecModel::from(buttons));
+        set_rows(&mut f.buttons, buttons);
     }
     // fan-speed as buttons: one per speed, off first; a tap sends the
     // speed's percentage (`value`) as the slider does.
@@ -2252,7 +2279,7 @@ pub fn fill_feature(
                 }
             })
             .collect();
-        f.buttons = ModelRc::new(VecModel::from(buttons));
+        set_rows(&mut f.buttons, buttons);
     }
     if let Feature::Button { action_name } = feature {
         f.label = action_name.as_deref().unwrap_or("").into();
@@ -2304,7 +2331,7 @@ pub fn fill_feature(
         } else {
             ControlKind::Playback
         };
-        f.buttons = ModelRc::new(VecModel::from(buttons));
+        set_rows(&mut f.buttons, buttons);
     }
     if let Feature::MediaPlayerVolumeSlider = feature {
         // Volume only works while the player is on.

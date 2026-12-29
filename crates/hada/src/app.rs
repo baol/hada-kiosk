@@ -77,6 +77,10 @@ pub struct App {
     favorites: hada_core::favorites::FavoriteColors,
     /// Moves the graphs' time axes on.
     graph_timer: slint::Timer,
+    /// Entities whose graphs are to be redrawn, and the timer that does it: runs
+    /// for `GRAPH_REDRAW` after each redraw.
+    graphs_due: std::collections::HashSet<Arc<str>>,
+    graph_redraw: slint::Timer,
     /// Fetches new frames for cameras in picture cards.
     camera_timer: slint::Timer,
     /// Map cards by key: the view last asked for, and the image last received.
@@ -102,6 +106,9 @@ pub struct App {
 const CAMERA_REFRESH: Duration = Duration::from_secs(10);
 /// How often graphs are redrawn so their time axis follows the clock.
 const GRAPH_TICK: Duration = Duration::from_secs(60);
+/// New states redraw the graphs at most this often: a redraw goes through a
+/// day or more of history, and some sensors report every second.
+const GRAPH_REDRAW: Duration = Duration::from_secs(1);
 /// Covers kept decoded: 240 × 160² × 4 bytes ≈ 25 MB at most, several screens' worth.
 const COVER_CACHE: usize = 240;
 /// Tiles before and after the visible ones whose covers are fetched too.
@@ -181,6 +188,8 @@ impl App {
             areas: std::collections::HashMap::new(),
             favorites: Default::default(),
             graph_timer: slint::Timer::default(),
+            graphs_due: std::collections::HashSet::new(),
+            graph_redraw: slint::Timer::default(),
             camera_timer: slint::Timer::default(),
             map_requested: std::collections::HashMap::new(),
             map_images: std::collections::HashMap::new(),
@@ -438,6 +447,9 @@ impl App {
                     visibility |= self.visibility_entities.contains(&id);
                     self.refresh_entity(&id);
                     self.append_history(&id);
+                }
+                if !self.graph_redraw.running() {
+                    self.redraw_due_graphs();
                 }
                 if visibility {
                     self.check_visibility();
@@ -906,8 +918,22 @@ impl App {
         }
     }
 
-    /// Redraw the graph cards (only those showing `entity`, if given).
-    fn refresh_graphs(&mut self, entity: Option<&str>) {
+    /// Redraw the graphs with new states, then none for `GRAPH_REDRAW`: what
+    /// arrives meanwhile is drawn together at the end of it.
+    fn redraw_due_graphs(&mut self) {
+        if self.graphs_due.is_empty() {
+            return;
+        }
+        let due = std::mem::take(&mut self.graphs_due);
+        self.refresh_graphs(Some(&due));
+        self.graph_redraw
+            .start(slint::TimerMode::SingleShot, GRAPH_REDRAW, || {
+                with_app(|app| app.redraw_due_graphs())
+            });
+    }
+
+    /// Redraw the graph cards (only those showing one of `entities`, if given).
+    fn refresh_graphs(&mut self, entities: Option<&std::collections::HashSet<Arc<str>>>) {
         let Some(built) = &self.built else { return };
         let src = crate::graph::Sources {
             store: &self.store,
@@ -918,7 +944,10 @@ impl App {
             now: hada_core::timefmt::now_unix(),
         };
         for g in &built.graphs {
-            if entity.is_some_and(|id| !g.spec.entities().iter().any(|e| &*e.entity_id == id)) {
+            let shows = |ids: &std::collections::HashSet<Arc<str>>| {
+                g.spec.entities().iter().any(|e| ids.contains(&e.entity_id))
+            };
+            if entities.is_some_and(|ids| !shows(ids)) {
                 continue;
             }
             g.slot.update(|leaf| crate::graph::fill(leaf, g, &src));
@@ -951,7 +980,8 @@ impl App {
         g.slot.update(|leaf| crate::graph::fill(leaf, &g, &src));
     }
 
-    /// A history graph's entity changed: add the state to its line.
+    /// A history graph's entity changed: add the state to its line, drawn by
+    /// `redraw_due_graphs`.
     fn append_history(&mut self, id: &Arc<str>) {
         let Some(built) = &self.built else { return };
         let hours = built
@@ -985,7 +1015,7 @@ impl App {
             &state,
             now - f64::from(hours) * 3600.0,
         );
-        self.refresh_graphs(Some(id));
+        self.graphs_due.insert(id.clone());
     }
 
     fn refresh_entity(&mut self, id: &Arc<str>) {
@@ -1014,20 +1044,13 @@ impl App {
                 RowRef::Map { key } => maps.push(key.clone()),
                 RowRef::Wall { wall } => walls.push(*wall),
                 RowRef::Row { model, index, spec } => {
-                    if let Some(mut row) = model.row_data(*index) {
+                    build_ui::update_row(model, *index, |row| {
                         let keep_id = row.entity_id.clone();
-                        build_ui::fill_row(
-                            &mut row,
-                            spec,
-                            st,
-                            &self.icons,
-                            self.translations.as_ref(),
-                        );
+                        build_ui::fill_row(row, spec, st, &self.icons, self.translations.as_ref());
                         if keep_id.starts_with("card:") {
                             row.entity_id = keep_id; // button cards route through a synthetic key
                         }
-                        model.set_row_data(*index, row);
-                    }
+                    });
                 }
                 RowRef::Feature {
                     model,
@@ -1035,18 +1058,17 @@ impl App {
                     entity,
                     feature,
                 } => {
-                    if let Some(mut f) = model.row_data(*index) {
+                    build_ui::update_row(model, *index, |f| {
                         build_ui::fill_feature(
-                            &mut f,
+                            f,
                             entity,
                             feature,
                             st,
                             &self.icons,
                             self.translations.as_ref(),
                         );
-                        build_ui::fill_favorites(&mut f, entity, st, &self.favorites);
-                        model.set_row_data(*index, f);
-                    }
+                        build_ui::fill_favorites(f, entity, st, &self.favorites);
+                    });
                 }
                 RowRef::Header { card_id } => {
                     let ctx = &built.cards[*card_id];
@@ -1143,7 +1165,7 @@ impl App {
                     artist: it.artist.as_deref().unwrap_or("").into(),
                     initial: it.initial().into(),
                     has_cover: cover.is_some(),
-                    cover: cover.unwrap_or_default(),
+                    cover: cover.unwrap_or_else(build_ui::no_image),
                     current: w.current.as_deref() == Some(it.id.as_str()),
                 }
             })
@@ -1344,7 +1366,7 @@ impl App {
                 };
                 if let Some(mut t) = w.tiles.row_data(pos) {
                     t.has_cover = show.is_some();
-                    t.cover = show.unwrap_or_default();
+                    t.cover = show.unwrap_or_else(build_ui::no_image);
                     w.tiles.set_row_data(pos, t);
                 }
             }
@@ -1453,7 +1475,7 @@ impl App {
                     Some(crate::MapMarker {
                         initials: s.initials.as_str().into(),
                         has_picture: picture.is_some(),
-                        picture: picture.unwrap_or_default(),
+                        picture: picture.unwrap_or_else(build_ui::no_image),
                         x: x as f32,
                         y: y as f32,
                         radius: radius as f32,
@@ -1470,7 +1492,7 @@ impl App {
                 }
                 None => leaf.has_artwork = false,
             }
-            leaf.markers = slint::ModelRc::new(slint::VecModel::from(markers));
+            build_ui::set_rows(&mut leaf.markers, markers);
         });
     }
 
@@ -2347,5 +2369,81 @@ views:
         let end = landscape - 600.0 + (1024.0 - 72.0);
         let y = f.ui.get_scroll_y();
         assert!((y - end).abs() < 1.0, "{landscape} to {y}, not {end}");
+    }
+
+    /// Cards of most kinds showing `sensor.x`, `light.x` or `media_player.x`.
+    const MIXED: &str = "
+views:
+  - cards:
+      - type: entities
+        title: Lights
+        entities: [light.x, light.y]
+      - type: tile
+        entity: light.x
+        features:
+          - type: light-color-favorites
+      - type: tile
+        entity: media_player.x
+        features:
+          - type: media-player-playback
+      - type: media-control
+        entity: media_player.x
+      - type: horizontal-stack
+        cards:
+          - type: gauge
+            entity: sensor.x
+          - type: button
+            entity: light.x
+";
+
+    #[test]
+    fn a_state_that_shows_the_same_is_not_drawn_again() {
+        let f = fixture(MIXED);
+        let hs = json!({ "supported_color_modes": ["hs"], "color_mode": "hs" });
+        f.set_state("light.x", "on", hs.clone());
+        f.set_state("light.y", "off", json!({}));
+        let player = json!({ "supported_features": 16437, "media_title": "Song" });
+        f.set_state("media_player.x", "paused", player.clone());
+        f.set_state("sensor.x", "20", json!({}));
+        f.draw();
+        assert!(!crate::headless::needs_drawing(), "drawn until it settles");
+
+        f.set_state("light.x", "on", hs);
+        f.set_state("media_player.x", "paused", player);
+        f.set_state("sensor.x", "20", json!({ "not_kept": 1 }));
+        assert!(!crate::headless::needs_drawing(), "nothing changed");
+
+        f.set_state("sensor.x", "21", json!({}));
+        assert!(crate::headless::needs_drawing(), "a new value");
+    }
+
+    #[test]
+    fn graphs_draw_states_that_come_fast_together() {
+        let f = fixture(
+            "
+views:
+  - cards:
+      - type: history-graph
+        entities: [sensor.x]
+",
+        );
+        let value = || {
+            let app = f.app.borrow();
+            let mut value = String::new();
+            app.built.as_ref().unwrap().graphs[0].slot.update(|l| {
+                let line = l.plots.row_data(0).and_then(|p| p.lines.row_data(0));
+                value = line.map(|l| l.value.to_string()).unwrap_or_default();
+            });
+            value
+        };
+        f.set_state("sensor.x", "1", json!({ "unit_of_measurement": "W" }));
+        assert_eq!(value(), "1 W", "the first is drawn at once");
+        f.set_state("sensor.x", "2", json!({ "unit_of_measurement": "W" }));
+        f.set_state("sensor.x", "3", json!({ "unit_of_measurement": "W" }));
+        assert_eq!(value(), "1 W", "the next ones wait");
+        std::thread::sleep(GRAPH_REDRAW);
+        slint::platform::update_timers_and_animations();
+        assert_eq!(value(), "3 W", "and are drawn together");
+        assert_eq!(f.app.borrow().history["sensor.x"].len(), 3, "none is lost");
     }
 }

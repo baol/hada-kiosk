@@ -10,7 +10,8 @@ use hada_core::model::EntityRef;
 use hada_core::state::{EntityState, StateStore};
 use hada_core::timefmt::{self, Locale};
 use hada_core::translations::Translations;
-use slint::{Color, ModelRc, VecModel};
+use slint::{Color, ModelRc, SharedString, VecModel};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -85,6 +86,13 @@ struct Numeric {
     value: String,
 }
 
+/// An entity shown as a timeline of its states.
+struct StateLine<'a> {
+    name: String,
+    entity: &'a EntityRef,
+    states: Cow<'a, [(f64, String)]>,
+}
+
 fn color(rgb: u32) -> Color {
     Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
@@ -126,7 +134,7 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
     };
     let mut numeric: Vec<Numeric> = Vec::new();
     let mut timelines: Vec<GraphTimeline> = Vec::new();
-    let mut lines_states: Vec<(String, Vec<(f64, String)>)> = Vec::new();
+    let mut state_lines: Vec<StateLine<'_>> = Vec::new();
 
     for e in g.spec.entities() {
         let st = src.store.get(&e.entity_id);
@@ -135,22 +143,29 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
         match &g.spec {
             GraphSpec::History { .. } | GraphSpec::Sensor { .. } => {
                 // Until the history arrives: the current state since it changed.
-                let states: StateHistory = match src.history.get(&e.entity_id) {
-                    Some(h) => h.clone(),
+                let states: Cow<'_, [(f64, String)]> = match src.history.get(&e.entity_id) {
+                    Some(h) => Cow::Borrowed(h),
                     None => st
                         .map(|s| vec![(s.last_changed.max(start), s.state.clone())])
-                        .unwrap_or_default(),
+                        .unwrap_or_default()
+                        .into(),
                 };
                 if states.is_empty() {
                     continue;
                 }
-                let parses = |s: &str| s.trim().parse::<f64>().is_ok();
-                let any_number = states.iter().any(|(_, s)| parses(s));
-                let all_numbers = states.iter().all(|(_, s)| is_missing(s) || parses(s));
-                if any_number && (unit.is_some() || all_numbers) {
+                // Histories can hold tens of thousands of states: read each once.
+                let numbers: Vec<Option<f64>> =
+                    states.iter().map(|(_, s)| s.trim().parse().ok()).collect();
+                let any_number = numbers.iter().any(Option::is_some);
+                let all_numbers = || {
+                    let mut both = states.iter().zip(&numbers);
+                    both.all(|((_, s), n)| n.is_some() || is_missing(s))
+                };
+                if any_number && (unit.is_some() || all_numbers()) {
                     let points = states
                         .iter()
-                        .map(|(t, s)| (*t, s.trim().parse::<f64>().unwrap_or(f64::NAN)))
+                        .zip(&numbers)
+                        .map(|((t, _), n)| (*t, n.unwrap_or(f64::NAN)))
                         .collect();
                     let value = st
                         .map(|s| domain::format_state_tr(&e.entity_id, s, now, src.translations))
@@ -161,20 +176,12 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
                         points,
                         value,
                     });
-                } else {
-                    // States as Home Assistant words them (device class from the current state).
-                    let labelled = states
-                        .into_iter()
-                        .map(|(t, s)| {
-                            let mut probe = EntityState::new(s.as_str());
-                            if let Some(cur) = st {
-                                probe.attributes = cur.attributes.clone();
-                            }
-                            let word = domain::state_word(&e.entity_id, &probe, src.translations);
-                            (t, format!("{s}\u{1}{word}"))
-                        })
-                        .collect();
-                    lines_states.push((name, labelled));
+                } else if !compact {
+                    state_lines.push(StateLine {
+                        name,
+                        entity: e,
+                        states,
+                    });
                 }
             }
             GraphSpec::Statistics {
@@ -292,25 +299,32 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
             lines: ModelRc::new(VecModel::from(lines)),
         });
     }
-    if compact {
-        lines_states.clear();
-    }
-    for (name, states) in lines_states {
-        let raw: Vec<(f64, String)> = states
-            .iter()
-            .map(|(t, s)| (*t, s.split('\u{1}').next().unwrap_or("").to_string()))
-            .collect();
-        let words: HashMap<&str, &str> = states
-            .iter()
-            .filter_map(|(_, s)| s.split_once('\u{1}'))
-            .collect();
-        let segments: Vec<GraphSegment> = chart::timeline(&raw, &x)
+    for StateLine {
+        name,
+        entity: e,
+        states,
+    } in state_lines
+    {
+        // States as Home Assistant words them (device class from the current state).
+        let mut probe = EntityState::new("");
+        if let Some(cur) = src.store.get(&e.entity_id) {
+            probe.attributes = cur.attributes.clone();
+        }
+        let mut words: HashMap<String, SharedString> = HashMap::new();
+        let segments: Vec<GraphSegment> = chart::timeline(&states, &x)
             .into_iter()
             .map(|s| GraphSegment {
                 x0: s.x0,
                 x1: s.x1,
                 color: tone_color(s.tone),
-                label: words.get(s.state.as_str()).copied().unwrap_or("").into(),
+                label: match words.get(&s.state) {
+                    Some(word) => word.clone(),
+                    None => {
+                        probe.state.clone_from(&s.state);
+                        let word = domain::state_word(&e.entity_id, &probe, src.translations);
+                        words.entry(s.state).or_insert(word.into()).clone()
+                    }
+                },
             })
             .collect();
         timelines.push(GraphTimeline {
