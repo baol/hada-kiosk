@@ -322,9 +322,10 @@ pub fn line_path(
     out.trim_end().to_string()
 }
 
-/// At most 4 points per 2 px of a plot `plot_width` px wide (lines are 2 px
-/// thick): long histories keep each bucket's first, lowest, highest and last
-/// value, in time order. Drawing takes as long as there are points.
+/// Thin out a long history for a plot `plot_width` px wide: 2 points per 2 px
+/// (lines are 2 px thick), the lowest and highest value there, at the same time
+/// and the one nearer to the line so far first. Drawing takes as long as the line
+/// is, and a noisy sensor's would go up and down many times within a pixel.
 fn reduce(points: &[(f64, f64)], x: &Axis, plot_width: f64) -> Vec<(f64, f64)> {
     let buckets = (plot_width / 2.0).clamp(50.0, 400.0).round();
     if points.len() <= 4 * buckets as usize {
@@ -342,20 +343,20 @@ fn reduce(points: &[(f64, f64)], x: &Axis, plot_width: f64) -> Vec<(f64, f64)> {
             out.append(bucket);
             return;
         }
-        let first = bucket[0];
-        let last = bucket[bucket.len() - 1];
-        let lo = bucket
+        let at = bucket[0].0;
+        let (lo, hi) = bucket
             .iter()
-            .copied()
-            .fold(first, |a, b| if b.1 < a.1 { b } else { a });
-        let hi = bucket
-            .iter()
-            .copied()
-            .fold(first, |a, b| if b.1 > a.1 { b } else { a });
-        let mut picked = vec![first, lo, hi, last];
-        picked.sort_by(|a, b| a.0.total_cmp(&b.0));
-        picked.dedup_by(|a, b| a.0 == b.0);
-        out.extend(picked);
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                (lo.min(p.1), hi.max(p.1))
+            });
+        let from = out.last().map(|p| p.1).filter(|v| v.is_finite());
+        let from = from.unwrap_or(bucket[0].1);
+        let up = (from - lo).abs() <= (from - hi).abs();
+        let (near, far) = if up { (lo, hi) } else { (hi, lo) };
+        out.push((at, near));
+        if far != near {
+            out.push((at, far));
+        }
         bucket.clear();
     };
     for &p in points {
@@ -367,6 +368,12 @@ fn reduce(points: &[(f64, f64)], x: &Axis, plot_width: f64) -> Vec<(f64, f64)> {
         bucket.push(p);
     }
     flush(&mut bucket, &mut out);
+    // The line ends (and a state holds on) at the last value.
+    if let Some(&last) = points.last() {
+        if out.last() != Some(&last) {
+            out.push(last);
+        }
+    }
     out
 }
 
@@ -449,12 +456,18 @@ mod tests {
             .collect();
         points[12_345].1 = 99.0;
         points[4_321].1 = -99.0;
-        for (width, most) in [(300.0, 600), (600.0, 1200), (4000.0, 1600)] {
+        for (width, most) in [(300.0, 300), (600.0, 600), (4000.0, 800)] {
             let kept = reduce(&points, &x, width);
             assert!(kept.len() <= most + 4, "{} at {width} px", kept.len());
-            assert!(kept.contains(&(12_345.0, 99.0)));
-            assert!(kept.contains(&(4_321.0, -99.0)));
-            assert!(kept.is_sorted_by(|a, b| a.0 < b.0));
+            for (t, peak) in [(12_345.0, 99.0), (4_321.0, -99.0)] {
+                let p = kept.iter().find(|p| p.1 == peak).expect("a peak");
+                assert!((p.0 - t).abs() <= 20_000.0 / (width / 2.0).min(400.0));
+            }
+            assert!(kept.is_sorted_by(|a, b| a.0 <= b.0));
+            assert_eq!(kept.last(), points.last());
+            // The line does not go up and down more than once in a bucket.
+            let length: f64 = kept.windows(2).map(|w| (w[1].1 - w[0].1).abs()).sum();
+            assert!(length < 6.5 * most as f64 / 2.0 + 600.0, "{length}");
         }
     }
 
