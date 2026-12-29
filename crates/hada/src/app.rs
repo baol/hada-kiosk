@@ -30,6 +30,12 @@ pub fn with_app(f: impl FnOnce(&mut App)) {
     });
 }
 
+/// Scroll the view on screen to `y` (negative downwards).
+pub fn scroll_to(ui: &AppWindow, y: f32) {
+    ui.set_scroll_to(y);
+    ui.set_scroll_requests(ui.get_scroll_requests().wrapping_add(1));
+}
+
 pub struct App {
     ui: slint::Weak<AppWindow>,
     cmd_tx: Option<UnboundedSender<HaCommand>>,
@@ -570,7 +576,14 @@ impl App {
             }
         }
         let views: Vec<crate::ViewData> = built.views.iter().map(|v| v.data.clone()).collect();
-        self.views_model.set_vec(views);
+        // Rows replaced in place keep each view's scroll area, and so its position.
+        if views.len() == self.views_model.row_count() {
+            for (i, view) in views.into_iter().enumerate() {
+                self.views_model.set_row_data(i, view);
+            }
+        } else {
+            self.views_model.set_vec(views);
+        }
         self.built = Some(built);
         let keys: Vec<String> = self
             .built
@@ -975,6 +988,7 @@ impl App {
 
     /// A graph card's plots turned out `width` px wide: redraw it for that width.
     fn graph_width(&mut self, card_id: i32, width: f32) {
+        let view = self.current_view();
         let Some(built) = &mut self.built else { return };
         let Some(g) = built
             .graphs
@@ -987,6 +1001,10 @@ impl App {
             return;
         }
         g.plot_width = Some(width);
+        // A view not on screen is laid out too: its graphs are drawn when it is shown.
+        if g.view != view {
+            return;
+        }
         let g = g.clone();
         let src = crate::graph::Sources {
             store: &self.store,
@@ -2206,7 +2224,7 @@ views:
         f.search(0, WallSearchAction::Open, "");
         f.draw();
         let near = |y: f32| (f.ui.get_scroll_y() - y).abs() < 1.0;
-        f.ui.set_scroll_y(panel_end(10, 2));
+        scroll_to(&f.ui, panel_end(10, 2));
         f.draw();
         assert!(near(panel_end(10, 2)), "{}", f.ui.get_scroll_y());
         f.search(0, WallSearchAction::Key, "Z");
@@ -2214,7 +2232,7 @@ views:
         assert!(near(panel_end(4, 2)), "{}", f.ui.get_scroll_y());
         f.app.borrow_mut().reset_wall_searches();
         f.draw();
-        f.ui.set_scroll_y(-9999.0);
+        scroll_to(&f.ui, -9999.0);
         f.draw();
         assert!(near(panel_end(10, 0)), "{}", f.ui.get_scroll_y());
     }
@@ -2224,7 +2242,7 @@ views:
         let f = fixture(PANEL);
         set_long_wall(&f, 60, 1);
         f.draw();
-        f.ui.set_scroll_y(-60.0);
+        scroll_to(&f.ui, -60.0);
         f.draw();
         f.search(0, WallSearchAction::Open, "");
         f.search(0, WallSearchAction::Key, "Z");
@@ -2238,11 +2256,59 @@ views:
     }
 
     #[test]
+    fn each_view_keeps_its_own_scroll_position() {
+        let wall = "{ type: custom:apple-music-wall-card, entity: sensor.a, topic: a }";
+        let f = fixture(&format!(
+            "
+views:
+  - cards: [{wall}]
+  - cards: [{wall}]
+  - cards: [{{ type: tile, entity: light.x }}]
+"
+        ));
+        set_long_wall(&f, 300, 0);
+        f.draw();
+        // The tabs are 72 px tall with 4 px between them, from 8 px down the rail.
+        let tap_tab = |i: usize| {
+            f.tap(52.0, 8.0 + 76.0 * i as f32 + 36.0);
+            f.draw();
+        };
+        let scroll_to = |y: f32| {
+            scroll_to(&f.ui, y);
+            f.draw();
+        };
+        scroll_to(-3000.0);
+        tap_tab(1);
+        assert_eq!(f.ui.get_current_view(), 1);
+        assert_eq!(
+            f.ui.get_scroll_y(),
+            0.0,
+            "a view not seen yet starts at the top"
+        );
+        scroll_to(-1000.0);
+        tap_tab(0);
+        assert_eq!(f.ui.get_scroll_y(), -3000.0);
+        // A view shorter than the window in between changes nothing.
+        tap_tab(2);
+        assert_eq!(f.ui.get_scroll_y(), 0.0);
+        tap_tab(1);
+        assert_eq!(f.ui.get_scroll_y(), -1000.0);
+        tap_tab(1);
+        assert_eq!(
+            f.ui.get_scroll_y(),
+            -1000.0,
+            "the tab of the view on screen"
+        );
+        tap_tab(0);
+        assert_eq!(f.ui.get_scroll_y(), -3000.0);
+    }
+
+    #[test]
     fn a_rebuild_keeps_the_scroll_position() {
         let f = fixture(DASHBOARD);
         set_long_wall(&f, 300, 0);
         f.draw();
-        f.ui.set_scroll_y(-5000.0);
+        scroll_to(&f.ui, -5000.0);
         f.draw();
         assert_eq!(f.ui.get_scroll_y(), -5000.0, "the wall is not long enough");
         for state in ["on", "off"] {
@@ -2281,14 +2347,14 @@ views:
         set_long_wall(&f, 60, 1);
         f.draw();
         // The end of the view tells where the wall starts.
-        f.ui.set_scroll_y(-99999.0);
+        scroll_to(&f.ui, -99999.0);
         f.draw();
         let above = panel_end(11, 0) - f.ui.get_scroll_y();
         assert!(
             above > 600.0,
             "the switches do not fill the window: {above}"
         );
-        f.ui.set_scroll_y(-above);
+        scroll_to(&f.ui, -above);
         f.draw();
         f
     }
@@ -2326,7 +2392,7 @@ views:
         f.tap_box();
         f.draw();
         // Only the keys are left on screen: title and box are above the window.
-        f.ui.set_scroll_y(f.ui.get_scroll_y() - 130.0);
+        scroll_to(&f.ui, f.ui.get_scroll_y() - 130.0);
         f.wall_y.set(f.wall_y.get() - 130.0);
         f.draw();
         let scroll = f.ui.get_scroll_y();
@@ -2349,7 +2415,7 @@ views:
         for way in ways {
             set_long_wall(&f, 60, 1);
             f.draw();
-            f.ui.set_scroll_y(-above);
+            scroll_to(&f.ui, -above);
             f.draw();
             f.tap_box();
             f.draw();
@@ -2370,7 +2436,7 @@ views:
         let f = fixture(PANEL);
         set_long_wall(&f, 60, 0);
         crate::headless::prerender(600, 1024).unwrap();
-        f.ui.set_scroll_y(-99999.0);
+        scroll_to(&f.ui, -99999.0);
         crate::headless::prerender(600, 1024).unwrap();
         let portrait = f.ui.get_scroll_y();
         assert!(portrait < panel_end(10, 0) - 100.0, "{portrait}");
@@ -2393,7 +2459,7 @@ views:
 {cards}"
         ));
         f.draw();
-        f.ui.set_scroll_y(-99999.0);
+        scroll_to(&f.ui, -99999.0);
         f.draw();
         let landscape = f.ui.get_scroll_y();
         assert!(landscape < -1000.0, "{landscape}");
