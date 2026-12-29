@@ -14,10 +14,11 @@ slint::include_modules!();
 
 use anyhow::Context;
 use hada_core::ha::{self, DashboardSource, HaCommand, HaConfig, HaEvent};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// Crate version plus the git commit it was built from.
@@ -36,6 +37,20 @@ thread_local! {
 /// Watch the session's events (connection state, sign-in failures) on the UI thread.
 pub fn set_event_observer(f: impl Fn(&HaEvent) + 'static) {
     OBSERVER.with(|o| *o.borrow_mut() = Some(Rc::new(f)));
+}
+
+/// Events that wait this long for the UI thread are reported in the log.
+const UI_DELAY: Duration = Duration::from_millis(500);
+
+/// Log that the UI thread was busy (once, not for every event that waited).
+fn report_delay(waited: Duration) {
+    thread_local! {
+        static LATE: Cell<bool> = const { Cell::new(false) };
+    }
+    let late = waited >= UI_DELAY;
+    if LATE.replace(late) != late && late {
+        tracing::warn!("the UI was busy for {} ms", waited.as_millis());
+    }
 }
 
 /// A connection to Home Assistant feeding the UI.
@@ -98,7 +113,9 @@ pub fn start_session(
                 .build()
                 .expect("tokio runtime");
             rt.block_on(ha::run(cfg, cmd_rx, move |ev: HaEvent| {
+                let sent = Instant::now();
                 let _ = slint::invoke_from_event_loop(move || {
+                    report_delay(sent.elapsed());
                     if SESSION.load(Ordering::SeqCst) == generation {
                         if let Some(f) = OBSERVER.with(|o| o.borrow().clone()) {
                             f(&ev);

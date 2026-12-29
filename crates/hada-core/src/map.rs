@@ -6,7 +6,7 @@
 //! has a light style; the dark one is the same tiles with their colours turned
 //! dark, like the usual dark-map filters.
 
-use crate::artwork::Artwork;
+use crate::artwork::{off_thread, Artwork};
 use crate::ha::http;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -128,11 +128,27 @@ pub async fn render(
     style: MapStyle,
     cache: Option<&Path>,
 ) -> Result<Artwork, MapError> {
-    let mut canvas = image::RgbaImage::from_pixel(view.width, view.height, style.background());
     let n = 1i64 << view.zoom;
-    let t = TILE as i64;
+    let mut tiles = Vec::new();
     for (tx, ty) in view.tiles() {
-        let tile = load(view.zoom, tx.rem_euclid(n), ty, cache).await?;
+        let bytes = load(view.zoom, tx.rem_euclid(n), ty, cache).await?;
+        tiles.push((tx, ty, bytes));
+    }
+    let view = *view;
+    off_thread(move || stitch(&view, style, tiles)).await
+}
+
+/// Draw the downloaded tiles (x, y, PNG) into the image of `view`.
+fn stitch(
+    view: &MapView,
+    style: MapStyle,
+    tiles: Vec<(i64, i64, Vec<u8>)>,
+) -> Result<Artwork, MapError> {
+    let mut canvas = image::RgbaImage::from_pixel(view.width, view.height, style.background());
+    let t = TILE as i64;
+    for (tx, ty, bytes) in tiles {
+        let tile =
+            decode(&bytes).map_err(|e| MapError::Decode(format!("{}/{tx}/{ty}", view.zoom), e))?;
         image::imageops::overlay(&mut canvas, &tile, tx * t - view.left, ty * t - view.top);
     }
     if style == MapStyle::Dark {
@@ -163,33 +179,46 @@ fn cache_file(cache: &Path, z: u8, x: i64, y: i64) -> PathBuf {
         .join(format!("{y}.png"))
 }
 
-async fn load(z: u8, x: i64, y: i64, cache: Option<&Path>) -> Result<image::RgbaImage, MapError> {
+/// The PNG of a tile, from `cache` unless it is too old there.
+async fn load(z: u8, x: i64, y: i64, cache: Option<&Path>) -> Result<Vec<u8>, MapError> {
     let file = cache.map(|c| cache_file(c, z, x, y));
-    let cached = file.as_ref().and_then(|f| {
-        let age = std::fs::metadata(f).ok()?.modified().ok()?.elapsed().ok()?;
-        (age < MAX_AGE).then(|| std::fs::read(f).ok()).flatten()
-    });
-    let bytes = match cached {
-        Some(b) => b,
-        None => {
-            let url = format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
-            let resp = http::get(&url).await?;
-            if resp.status != 200 {
-                return Err(MapError::Status(resp.status, url));
-            }
-            if let Some(f) = &file {
-                if let Some(dir) = f.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                if let Err(e) = std::fs::write(f, &resp.bytes) {
-                    tracing::warn!("cannot cache map tile {}: {e}", f.display());
-                }
-            }
-            resp.bytes
+    if let Some(f) = file.clone() {
+        let cached = off_thread(move || {
+            let age = std::fs::metadata(&f)
+                .ok()?
+                .modified()
+                .ok()?
+                .elapsed()
+                .ok()?;
+            (age < MAX_AGE).then(|| std::fs::read(&f).ok()).flatten()
+        });
+        if let Some(bytes) = cached.await {
+            return Ok(bytes);
         }
+    }
+    let url = format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    let resp = http::get(&url).await?;
+    if resp.status != 200 {
+        return Err(MapError::Status(resp.status, url));
+    }
+    let Some(f) = file else {
+        return Ok(resp.bytes);
     };
-    let img = image::load_from_memory(&bytes)
-        .map_err(|e| MapError::Decode(format!("{z}/{x}/{y}"), e.to_string()))?
+    Ok(off_thread(move || {
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&f, &resp.bytes) {
+            tracing::warn!("cannot cache map tile {}: {e}", f.display());
+        }
+        resp.bytes
+    })
+    .await)
+}
+
+fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    let img = image::load_from_memory(bytes)
+        .map_err(|e| e.to_string())?
         .to_rgba8();
     let side = TILE as u32;
     Ok(if img.width() == side {

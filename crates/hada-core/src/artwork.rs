@@ -1,5 +1,5 @@
-//! Album art for the media card: download, decode and shrink it on the network
-//! thread, so the UI only receives a small RGBA image.
+//! Album art for the media card: download, decode and shrink it away from the UI,
+//! which only receives a small RGBA image.
 
 use crate::ha::http;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,18 @@ pub enum ArtworkError {
     Decode(String),
 }
 
+/// Run slow work (decoding images, reading files) beside the network thread: that
+/// one also carries taps and states, which would wait for it, for seconds on a slow
+/// device. One at a time, to leave the other cores to the UI.
+pub(crate) async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _turn = ONE.acquire().await;
+    match tokio::task::spawn_blocking(work).await {
+        Ok(v) => v,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}
+
 /// Download and decode the image at `url`.
 pub async fn fetch(url: &str) -> Result<Artwork, ArtworkError> {
     fetch_sized(url, MAX_SIDE).await
@@ -44,7 +56,7 @@ pub async fn fetch_sized(url: &str, max_side: u32) -> Result<Artwork, ArtworkErr
     if resp.status != 200 {
         return Err(ArtworkError::Status(resp.status));
     }
-    decode_sized(&resp.bytes, max_side)
+    off_thread(move || decode_sized(&resp.bytes, max_side)).await
 }
 
 /// Like [`fetch_sized`], but keeps the downloaded file in `cache` (when given)
@@ -56,33 +68,43 @@ pub async fn fetch_cached(
     cache: Option<&Path>,
 ) -> Result<Artwork, ArtworkError> {
     let file = cache.map(|c| cache_file(c, url));
-    if let Some(f) = &file {
-        if let Ok(bytes) = std::fs::read(f) {
-            match decode_sized(&bytes, max_side) {
-                Ok(a) => {
-                    // Mark it as used, so pruning drops the covers not seen for longest.
-                    if let Ok(h) = std::fs::File::options().write(true).open(f) {
-                        let _ = h.set_modified(std::time::SystemTime::now());
-                    }
-                    return Ok(a);
-                }
-                Err(_) => {
-                    let _ = std::fs::remove_file(f);
-                }
-            }
+    if let Some(f) = file.clone() {
+        if let Some(a) = off_thread(move || read_cached(&f, max_side)).await {
+            return Ok(a);
         }
     }
     let resp = http::get(url).await?;
     if resp.status != 200 {
         return Err(ArtworkError::Status(resp.status));
     }
-    let art = decode_sized(&resp.bytes, max_side)?;
-    if let Some(f) = &file {
-        if let Err(e) = write_atomic(f, &resp.bytes) {
-            tracing::warn!("cannot cache cover {}: {e}", f.display());
+    off_thread(move || {
+        let art = decode_sized(&resp.bytes, max_side)?;
+        if let Some(f) = &file {
+            if let Err(e) = write_atomic(f, &resp.bytes) {
+                tracing::warn!("cannot cache cover {}: {e}", f.display());
+            }
+        }
+        Ok(art)
+    })
+    .await
+}
+
+/// The image in cache file `f`; a file that is not one is deleted.
+fn read_cached(f: &Path, max_side: u32) -> Option<Artwork> {
+    let bytes = std::fs::read(f).ok()?;
+    match decode_sized(&bytes, max_side) {
+        Ok(a) => {
+            // Mark it as used, so pruning drops the covers not seen for longest.
+            if let Ok(h) = std::fs::File::options().write(true).open(f) {
+                let _ = h.set_modified(std::time::SystemTime::now());
+            }
+            Some(a)
+        }
+        Err(_) => {
+            let _ = std::fs::remove_file(f);
+            None
         }
     }
-    Ok(art)
 }
 
 /// The cache file of `url`: a stable (FNV-1a) hash of it.
@@ -200,6 +222,23 @@ mod tests {
         std::fs::write(dir.join("stale.tmp"), b"x").unwrap();
         assert_eq!(prune_cache(&dir, 4), 3);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn decoding_leaves_the_network_thread_free() {
+        let dir = std::env::temp_dir().join(format!("hada-busy-{}", std::process::id()));
+        let url = "https://example.com/large.jpg";
+        write_atomic(&cache_file(&dir, url), &png(1500, 1500)).unwrap();
+        let fetch = fetch_cached(url, 160, Some(&dir));
+        tokio::pin!(fetch);
+        // Polled first: decoding here would finish before anything else had a turn.
+        tokio::select! {
+            biased;
+            _ = &mut fetch => panic!("the thread was busy decoding"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert_eq!(fetch.await.unwrap().width, 160);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

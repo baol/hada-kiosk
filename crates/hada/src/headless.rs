@@ -54,6 +54,18 @@ pub fn prerender(width: u32, height: u32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether something changed on screen since the last drawing (which this draws).
+#[cfg(test)]
+pub fn needs_drawing() -> bool {
+    let window = WINDOW.with(|w| w.borrow().clone()).expect("a window");
+    let size = window.size();
+    let mut pixels = vec![Rgb8Pixel::default(); (size.width * size.height) as usize];
+    slint::platform::update_timers_and_animations();
+    window.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, size.width as usize);
+    })
+}
+
 /// Render the current scene at `width`×`height` and write it as PNG.
 pub fn render_png(width: u32, height: u32, out: &Path) -> anyhow::Result<()> {
     let window = WINDOW.with(|w| w.borrow().clone()).ok_or_else(|| {
