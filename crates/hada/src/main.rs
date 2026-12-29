@@ -466,7 +466,7 @@ fn screenshot(
     // Drawn once at the top and once scrolled, as a scroll on the device would.
     headless::prerender(w, h)?;
     if scroll != 0.0 {
-        ui.set_scroll_y(-scroll);
+        hada::app::scroll_to(&ui, -scroll);
         headless::prerender(w, h)?;
     }
     let queue = std::mem::take(&mut app.borrow_mut().cover_queue);

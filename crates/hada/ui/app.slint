@@ -226,14 +226,22 @@ component SelectPicker {
 component Content inherits Flickable {
     in property <ViewData> view;
     in property <length> avail-width;
+    // The view on screen: it alone says where it is scrolled to and is scrolled from outside.
+    in property <bool> shown;
+    in property <int> scroll-requests;
+    in property <length> scroll-to;
+    callback scrolled(y: length);
+    visible: root.shown;
+    changed content-y => { if (root.shown) { root.scrolled(root.content-y); } }
+    changed shown => { if (root.shown) { root.scrolled(root.content-y); } }
+    changed scroll-requests => { if (root.shown) { root.content-y = root.scroll-to; } }
     content-height: max(root.height, body.preferred-height);
-    // Slint keeps a Flickable in bounds itself, except when its position is bound,
-    // as this one's is to `scroll-y`: a view that got shorter would show empty space.
+    // A view that got shorter would show empty space past its end.
     property <length> end: root.height - root.content-height;
     property <bool> past-end: root.content-y < root.end;
     function stay-in-bounds() { if (root.past-end) { root.content-y = root.end; } }
     changed past-end => { root.stay-in-bounds(); }
-    // A rotation makes a new Content, which can be past its end from the start.
+    // A window that got taller, as when it is turned.
     changed end => { root.stay-in-bounds(); }
     body := VerticalLayout {
         width: root.width;
@@ -266,8 +274,12 @@ export component AppWindow inherits Window {
     in property <string> status-text: "Connecting…";
     in property <bool> connected: false;
     in property <bool> show-status: true;
-    // Scroll position of the view (negative downwards); set by the screenshot mode.
-    in-out property <length> scroll-y: 0;
+    // Each view has its own scroll area, so its position and a flick under way stay with it.
+    // Scroll position of the view on screen (negative downwards).
+    out property <length> scroll-y: 0;
+    // The screenshot mode scrolls the view on screen: `scroll-to`, then one more request.
+    in property <length> scroll-to;
+    in property <int> scroll-requests;
     // Entity actions arrive through the `Actions` global (see cards.slint).
     // Fired whenever the content width changes so Rust can re-balance masonry
     // columns and regroup sections.
@@ -281,7 +293,6 @@ export component AppWindow inherits Window {
     callback status-clicked();
 
     property <bool> portrait: root.width < root.height;
-    property <ViewData> view: root.views[root.current-view];
     // Width available to the content. Derived from the window size (not from
     // the layout), so card widths computed from it cannot form a binding loop.
     // Room taken by a phone's notch, Dynamic Island or rounded corners (iOS).
@@ -296,55 +307,55 @@ export component AppWindow inherits Window {
     init => { Viewport.height = root.height; }
     changed height => { Viewport.height = root.height; }
 
-    if !root.portrait: HorizontalLayout {
-        padding-right: root.inset-right;
-        Rectangle {
-            width: 104px + root.inset-left;
-            background: Theme.rail;
-            VerticalLayout {
-                padding: 8px;
-                padding-left: 8px + root.inset-left;
-                spacing: 4px;
-                alignment: start;
-                for v[i] in root.views: RailItem {
-                    view: v;
-                    selected: i == root.current-view;
-                    clicked => { root.current-view = i; }
-                }
-                Rectangle { vertical-stretch: 1; }
-                if root.show-status: StatusChip { text: root.status-text; ok: root.connected; clicked => { root.status-clicked(); } }
+    // The rail of tabs: down the left side, or along the top of a portrait window.
+    rail := Rectangle {
+        x: root.portrait ? root.inset-left : 0px;
+        y: 0px;
+        width: root.portrait ? root.avail : 104px + root.inset-left;
+        height: root.portrait ? 72px + root.inset-top : root.height;
+        background: Theme.rail;
+        if !root.portrait: VerticalLayout {
+            padding: 8px;
+            padding-left: 8px + root.inset-left;
+            spacing: 4px;
+            alignment: start;
+            for v[i] in root.views: RailItem {
+                view: v;
+                selected: i == root.current-view;
+                clicked => { root.current-view = i; }
             }
+            Rectangle { vertical-stretch: 1; }
+            if root.show-status: StatusChip { text: root.status-text; ok: root.connected; clicked => { root.status-clicked(); } }
         }
-        Content {
-            view: root.view;
-            avail-width: root.avail;
-            content-y <=> root.scroll-y;
+        if root.portrait: HorizontalLayout {
+            padding: 8px;
+            padding-top: 8px + root.inset-top;
+            spacing: 4px;
+            for v[i] in root.views: RailItem {
+                view: v;
+                horizontal: true;
+                selected: i == root.current-view;
+                clicked => { root.current-view = i; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.show-status: VerticalLayout { alignment: center; StatusChip { text: root.status-text; ok: root.connected; clicked => { root.status-clicked(); } } }
         }
     }
-    if root.portrait: VerticalLayout {
-        padding-left: root.inset-left;
-        padding-right: root.inset-right;
-        Rectangle {
-            height: 72px + root.inset-top;
-            background: Theme.rail;
-            HorizontalLayout {
-                padding: 8px;
-                padding-top: 8px + root.inset-top;
-                spacing: 4px;
-                for v[i] in root.views: RailItem {
-                    view: v;
-                    horizontal: true;
-                    selected: i == root.current-view;
-                    clicked => { root.current-view = i; }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                if root.show-status: VerticalLayout { alignment: center; StatusChip { text: root.status-text; ok: root.connected; clicked => { root.status-clicked(); } } }
-            }
-        }
-        Content {
-            view: root.view;
+    // The views, one over the other; only the one on screen is drawn and touched.
+    Rectangle {
+        x: root.portrait ? root.inset-left : rail.width;
+        y: root.portrait ? rail.height : 0px;
+        width: root.avail;
+        height: root.height - self.y;
+        for v[i] in root.views: Content {
+            width: parent.width;
+            height: parent.height;
+            view: v;
             avail-width: root.avail;
-            content-y <=> root.scroll-y;
+            shown: i == root.current-view;
+            scroll-requests: root.scroll-requests;
+            scroll-to: root.scroll-to;
+            scrolled(y) => { root.scroll-y = y; }
         }
     }
     // Over everything else, so it is drawn last.
