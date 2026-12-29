@@ -1,9 +1,10 @@
 //! Home Assistant websocket session driver.
 //!
 //! [`run`] keeps a connection alive for the lifetime of the app: it
-//! authenticates, loads the dashboard (unless a local one was given), fetches
-//! the icon resources, subscribes to the referenced entities and then forwards
-//! state events to the UI while executing service calls coming back from it.
+//! authenticates, loads the dashboard (unless a local one was given), subscribes
+//! to the referenced entities and then forwards state events to the UI while
+//! executing service calls coming back from it. Icons, translations and the like
+//! are fetched beside that: neither states nor taps wait for them.
 //! On any failure it reconnects with exponential backoff.
 
 use crate::actions::ServiceCall;
@@ -29,7 +30,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::{interval, timeout, MissedTickBehavior};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{connect_async_with_config, MaybeTlsStream, WebSocketStream};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -323,30 +324,45 @@ impl Conn {
         fields: Value,
     ) -> Result<Option<Box<RawValue>>, SessionError> {
         let id = self.send(kind, fields).await?;
+        let mut results = self.results(&[id]).await?;
+        results.remove(0).map_err(SessionError::Server)
+    }
+
+    /// Wait for the results of commands sent before, in their order. Events seen meanwhile are kept.
+    async fn results(&mut self, ids: &[u64]) -> Result<Vec<Answer>, SessionError> {
+        let mut results: Vec<Option<Answer>> = ids.iter().map(|_| None).collect();
         let fut = async {
-            loop {
+            while results.iter().any(Option::is_none) {
                 let msg = self.next_message().await?;
                 match msg.kind.as_str() {
-                    "result" if msg.id == Some(id) => {
-                        return if msg.success.unwrap_or(false) {
+                    "result" => {
+                        let Some(i) = ids.iter().position(|id| msg.id == Some(*id)) else {
+                            continue;
+                        };
+                        results[i] = Some(if msg.success.unwrap_or(false) {
                             Ok(msg.result)
                         } else {
-                            Err(SessionError::Server(msg.error.unwrap_or(WsError {
+                            Err(msg.error.unwrap_or(WsError {
                                 code: "unknown_error".into(),
                                 message: "request failed".into(),
-                            })))
-                        };
+                            }))
+                        });
                     }
                     "event" => self.stray_events.push(msg),
                     _ => {}
                 }
             }
+            Ok(())
         };
         timeout(REQUEST_TIMEOUT, fut)
             .await
-            .map_err(|_| SessionError::Timeout)?
+            .map_err(|_| SessionError::Timeout)??;
+        Ok(results.into_iter().flatten().collect())
     }
 }
+
+/// A command's result, or the server's refusal.
+type Answer = Result<Option<Box<RawValue>>, WsError>;
 
 /// Drive the connection forever (until [`HaCommand::Shutdown`]).
 pub async fn run<F>(cfg: HaConfig, mut cmds: mpsc::UnboundedReceiver<HaCommand>, emit: F)
@@ -434,7 +450,10 @@ where
         .await
         .map_err(|e| SessionError::Auth(e.to_string()))?;
     tracing::info!("connecting to {url}");
-    let (stream, _) = timeout(CONNECT_TIMEOUT, connect_async(url))
+    // No Nagle: it holds a small message (a tap) back while an earlier one is not
+    // acknowledged yet, which can take 40 ms and more.
+    let connect = connect_async_with_config(url, None, true);
+    let (stream, _) = timeout(CONNECT_TIMEOUT, connect)
         .await
         .map_err(|_| SessionError::Timeout)?
         .map_err(|e| SessionError::Connect(e.to_string()))?;
@@ -535,51 +554,24 @@ where
         .collect();
     let templates = dashboard.templates();
 
-    // --- icons (best effort) ---------------------------------------------
-    match conn
-        .request(
-            "frontend/get_icons",
-            json!({ "category": "entity_component" }),
-        )
-        .await
-    {
-        Ok(v) => match decode::<IconResources>(v.as_deref()) {
-            Ok(r) => emit(HaEvent::Icons(r)),
-            Err(e) => tracing::warn!("cannot parse icon resources: {e}"),
-        },
-        Err(e) => tracing::warn!("frontend/get_icons failed: {e}"),
-    }
-
-    // --- translations (best effort) --------------------------------------
-    match conn
-        .request(
-            "frontend/get_translations",
-            json!({ "language": cfg.language, "category": "entity_component" }),
-        )
-        .await
-    {
-        Ok(v) => match decode::<Translations>(v.as_deref()) {
-            Ok(t) => emit(HaEvent::Translations(t)),
-            Err(e) => tracing::warn!("cannot parse translations: {e}"),
-        },
-        Err(e) => tracing::warn!("frontend/get_translations failed: {e}"),
-    }
-
     // --- areas (best effort): their entities join the subscription ---------
     let area_ids = dashboard.area_ids();
     if !area_ids.is_empty() {
-        let mut parts = Vec::new();
-        for kind in [
+        // Asked for together, so it takes one round trip.
+        let kinds = [
             "config/area_registry/list",
             "config/device_registry/list",
             "config/entity_registry/list_for_display",
-        ] {
-            match conn.request(kind, Value::Null).await {
+        ];
+        let mut asked = Vec::new();
+        for kind in kinds {
+            asked.push(conn.send(kind, Value::Null).await?);
+        }
+        let mut parts = Vec::new();
+        for (kind, result) in kinds.iter().zip(conn.results(&asked).await?) {
+            match result {
                 Ok(v) => parts.push(decode::<Value>(v.as_deref()).unwrap_or(Value::Null)),
-                Err(e) => {
-                    tracing::warn!("{kind} failed: {e}");
-                    break;
-                }
+                Err(e) => tracing::warn!("{kind} failed: {e}"),
             }
         }
         if let [areas, devices, entities] = parts.as_slice() {
@@ -609,26 +601,6 @@ where
         }
     }
 
-    // --- light favourites (best effort; non-admin users may read entries) --
-    let lights = dashboard.favorite_color_lights();
-    if !lights.is_empty() {
-        match conn
-            .request(
-                "config/entity_registry/get_entries",
-                json!({ "entity_ids": lights }),
-            )
-            .await
-        {
-            Ok(v) => {
-                let v = decode::<Value>(v.as_deref()).unwrap_or(Value::Null);
-                emit(HaEvent::LightFavorites(
-                    crate::favorites::from_registry_entries(&v),
-                ));
-            }
-            Err(e) => tracing::warn!("config/entity_registry/get_entries failed: {e}"),
-        }
-    }
-
     // --- subscribe ----------------------------------------------------------
     let sub_id = conn.next_id;
     conn.request("subscribe_entities", json!({ "entity_ids": ids }))
@@ -649,6 +621,24 @@ where
     };
     let mut pending_dashboard: Option<u64> = None;
 
+    // --- icons, translations, light favourites (best effort) -----------------
+    // Their results come in the main loop. Non-admin users may read entries.
+    let mut pending_extras: HashMap<u64, Extra> = HashMap::new();
+    let component = json!({ "category": "entity_component" });
+    let id = conn.send("frontend/get_icons", component).await?;
+    pending_extras.insert(id, Extra::Icons);
+    let fields = json!({ "language": cfg.language, "category": "entity_component" });
+    let id = conn.send("frontend/get_translations", fields).await?;
+    pending_extras.insert(id, Extra::Translations);
+    let lights = dashboard.favorite_color_lights();
+    if !lights.is_empty() {
+        let fields = json!({ "entity_ids": lights });
+        let id = conn
+            .send("config/entity_registry/get_entries", fields)
+            .await?;
+        pending_extras.insert(id, Extra::LightFavorites);
+    }
+
     // --- main loop ----------------------------------------------------------
     let mut ping = interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -666,7 +656,8 @@ where
     let mut pending_statistics: HashMap<u64, (u32, String)> = HashMap::new();
     let mut graph_tick = interval(GRAPH_REFRESH);
     graph_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    // Artwork downloads run beside the websocket and report back here.
+    // Artwork downloads, and the reading of long results, run beside the websocket
+    // and report back here.
     let (art_tx, mut art_rx) = mpsc::unbounded_channel::<HaEvent>();
     // Cover walls ask for many covers while scrolling: a few downloads at a time.
     let cover_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS));
@@ -762,21 +753,31 @@ where
                         } else if msg.id.is_some() && msg.id == pending_history {
                             pending_history = None;
                             if msg.success.unwrap_or(false) {
-                                match decode::<Value>(msg.result.as_deref()) {
-                                    Ok(v) => emit(HaEvent::History { series: crate::history::parse_history(&v) }),
-                                    Err(e) => tracing::warn!("cannot parse the history: {e}"),
-                                }
+                                read_aside(msg.result, "the history", &art_tx, |v: Value| {
+                                    HaEvent::History { series: crate::history::parse_history(&v) }
+                                });
                             } else {
                                 tracing::warn!("history/history_during_period failed: {:?}", msg.error);
                             }
                         } else if let Some((days, period)) = msg.id.and_then(|id| pending_statistics.remove(&id)) {
                             if msg.success.unwrap_or(false) {
-                                match decode::<Value>(msg.result.as_deref()) {
-                                    Ok(v) => emit(HaEvent::Statistics { days, period, series: crate::history::parse_statistics(&v) }),
-                                    Err(e) => tracing::warn!("cannot parse statistics: {e}"),
-                                }
+                                read_aside(msg.result, "statistics", &art_tx, move |v: Value| {
+                                    HaEvent::Statistics { days, period, series: crate::history::parse_statistics(&v) }
+                                });
                             } else {
                                 tracing::warn!("recorder/statistics_during_period failed: {:?}", msg.error);
+                            }
+                        } else if let Some(extra) = msg.id.and_then(|id| pending_extras.remove(&id)) {
+                            if msg.success.unwrap_or(false) {
+                                match extra {
+                                    Extra::Icons => read_aside(msg.result, "icons", &art_tx, HaEvent::Icons),
+                                    Extra::Translations => read_aside(msg.result, "translations", &art_tx, HaEvent::Translations),
+                                    Extra::LightFavorites => read_aside(msg.result, "light favourites", &art_tx, |v: Value| {
+                                        HaEvent::LightFavorites(crate::favorites::from_registry_entries(&v))
+                                    }),
+                                }
+                            } else {
+                                tracing::warn!("fetching {extra:?} failed: {:?}", msg.error);
                             }
                         } else if let Some(entity_id) = msg.id.and_then(|id| pending_calendars.remove(&id)) {
                             handle_calendar_result(entity_id, &msg, emit);
@@ -943,6 +944,31 @@ fn handle_forecast_event<F: Fn(HaEvent)>(
         entity_id,
         forecast_type,
         items,
+    });
+}
+
+/// What makes states look better, but is not needed to show them.
+#[derive(Debug)]
+enum Extra {
+    Icons,
+    Translations,
+    LightFavorites,
+}
+
+/// Parse a result that can be long beside the network thread, so that states and
+/// taps do not wait for it.
+fn read_aside<T: serde::de::DeserializeOwned>(
+    raw: Option<Box<RawValue>>,
+    what: &'static str,
+    done: &mpsc::UnboundedSender<HaEvent>,
+    event: impl FnOnce(T) -> HaEvent + Send + 'static,
+) {
+    let done = done.clone();
+    tokio::task::spawn_blocking(move || match decode::<T>(raw.as_deref()) {
+        Ok(v) => {
+            let _ = done.send(event(v));
+        }
+        Err(e) => tracing::warn!("cannot parse {what}: {e}"),
     });
 }
 
