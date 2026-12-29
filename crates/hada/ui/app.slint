@@ -273,6 +273,10 @@ export component AppWindow inherits Window {
     // columns and regroup sections.
     callback relayout(width: length);
 
+    // Another view is shown: Rust brings up to date what it leaves alone while hidden.
+    callback view-changed();
+    changed current-view => { root.view-changed(); }
+
     // Tapping the status chip (the Android app opens its preferences).
     callback status-clicked();
 

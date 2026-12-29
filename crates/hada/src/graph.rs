@@ -61,6 +61,8 @@ pub struct GraphRef {
     pub slot: CardSlot,
     pub spec: GraphSpec,
     pub card_id: usize,
+    /// The view it is in.
+    pub view: usize,
     /// Card width it was built for (logical px).
     pub width: f32,
     /// Plot width as the card reported it, once drawn.

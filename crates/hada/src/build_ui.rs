@@ -207,6 +207,8 @@ pub struct Built {
     /// Picture cards' images: the key their artwork is stored under (the image
     /// entity, or `picture:<url>`) and the fixed URL (`None`: the entity's picture).
     pub pictures: Vec<(Arc<str>, Option<String>)>,
+    /// The views each camera's picture card is in.
+    pub camera_views: std::collections::HashSet<(Arc<str>, usize)>,
     /// History and statistics graphs.
     pub graphs: Vec<crate::graph::GraphRef>,
     /// Sensors in an area card's area whose device class was not known yet
@@ -267,6 +269,9 @@ struct Builder<'a> {
     maps: Vec<MapCard>,
     walls: Vec<WallCard>,
     pictures: Vec<(Arc<str>, Option<String>)>,
+    camera_views: std::collections::HashSet<(Arc<str>, usize)>,
+    /// Index of the view being built.
+    view: usize,
     graphs: Vec<crate::graph::GraphRef>,
     area_pending: std::collections::HashSet<Arc<str>>,
     /// Estimated width of the card being built (logical px).
@@ -285,12 +290,15 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         maps: Vec::new(),
         walls: Vec::new(),
         pictures: Vec::new(),
+        camera_views: std::collections::HashSet::new(),
+        view: 0,
         graphs: Vec::new(),
         area_pending: std::collections::HashSet::new(),
         width_hint: content_width,
     };
     let mut views = Vec::with_capacity(dash.views.len());
-    for v in &dash.views {
+    for (i, v) in dash.views.iter().enumerate() {
+        b.view = i;
         views.push(b.view(v, content_width));
     }
     Built {
@@ -304,6 +312,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         maps: b.maps,
         walls: b.walls,
         pictures: b.pictures,
+        camera_views: b.camera_views,
         graphs: b.graphs,
         area_pending: b.area_pending,
     }
@@ -1559,6 +1568,9 @@ impl Builder<'_> {
                     } else {
                         image.clone()
                     };
+                    if url.is_none() && key.starts_with("camera.") {
+                        self.camera_views.insert((key.clone(), self.view));
+                    }
                     if !self.pictures.iter().any(|(k, _)| *k == key) {
                         self.pictures.push((key, url));
                     }
@@ -1768,6 +1780,7 @@ impl Builder<'_> {
             slot,
             spec,
             card_id: leaf.card_id as usize,
+            view: self.view,
             width: self.width_hint.max(200.0),
             plot_width: None,
         };

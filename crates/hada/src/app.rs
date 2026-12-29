@@ -239,6 +239,7 @@ impl App {
         ui.global::<Actions>().on_graph_width(|card_id, width| {
             with_app(|app| app.graph_width(card_id, width));
         });
+        ui.on_view_changed(|| with_app(|app| app.view_changed()));
         ui.on_relayout(|width| {
             with_app(|app| app.on_relayout(width));
         });
@@ -287,26 +288,19 @@ impl App {
             }
             HaEvent::Connected { ha_version } => self.set_status(&format!("HA {ha_version}"), true),
             HaEvent::Dashboard(d) => self.set_dashboard(d),
+            // Sent on every connection, mostly the same as in the cache.
+            HaEvent::Icons(r) if r == *self.icons.resources() => {}
+            HaEvent::Translations(t) if self.translations.as_ref() == Some(&t) => {}
             HaEvent::Icons(r) => {
                 if let Some(p) = &self.icon_cache_path {
-                    if let Some(parent) = p.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    if let Ok(s) = serde_json::to_string(&r) {
-                        let _ = std::fs::write(p, s);
-                    }
+                    save_json(p, &r);
                 }
                 self.icons.set_resources(r);
                 self.refresh_all();
             }
             HaEvent::Translations(t) => {
                 if let Some(p) = &self.translations_cache_path {
-                    if let Some(parent) = p.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    if let Ok(s) = serde_json::to_string(&t) {
-                        let _ = std::fs::write(p, s);
-                    }
+                    save_json(p, &t);
                 }
                 self.translations = Some(t);
                 self.refresh_all();
@@ -503,6 +497,19 @@ impl App {
             tracing::info!("visibility changed: rebuilding the dashboard");
             self.rebuild();
         }
+    }
+
+    /// The view on screen.
+    fn current_view(&self) -> usize {
+        let i = self.ui().map_or(0, |ui| ui.get_current_view());
+        usize::try_from(i).unwrap_or(0)
+    }
+
+    /// Bring the graphs and cameras of the view shown now up to date: they are
+    /// left alone while nobody sees them.
+    fn view_changed(&mut self) {
+        self.refresh_graphs(None);
+        self.refresh_cameras();
     }
 
     /// Width available to the content, read from the window itself (logical px).
@@ -715,6 +722,16 @@ impl App {
         let base = self.base_url.clone().unwrap_or_default();
         let picture = self.built.as_ref().is_some_and(|b| b.is_picture_entity(id));
         let camera = picture && id.starts_with("camera.");
+        // Frames are large: none for a view nobody sees.
+        let shown = (id.clone(), self.current_view());
+        if camera
+            && !self
+                .built
+                .as_ref()
+                .is_some_and(|b| b.camera_views.contains(&shown))
+        {
+            return;
+        }
         let now = hada_core::timefmt::now_unix();
         let url = self.store.get(id).and_then(|st| {
             if camera {
@@ -932,7 +949,8 @@ impl App {
             });
     }
 
-    /// Redraw the graph cards (only those showing one of `entities`, if given).
+    /// Redraw the graph cards of the view on screen (only those showing one of
+    /// `entities`, if given).
     fn refresh_graphs(&mut self, entities: Option<&std::collections::HashSet<Arc<str>>>) {
         let Some(built) = &self.built else { return };
         let src = crate::graph::Sources {
@@ -943,7 +961,8 @@ impl App {
             locale: self.locale,
             now: hada_core::timefmt::now_unix(),
         };
-        for g in &built.graphs {
+        let view = self.current_view();
+        for g in built.graphs.iter().filter(|g| g.view == view) {
             let shows = |ids: &std::collections::HashSet<Arc<str>>| {
                 g.spec.entities().iter().any(|e| ids.contains(&e.entity_id))
             };
@@ -1698,6 +1717,20 @@ impl App {
     }
 }
 
+/// Write a cache file without keeping the UI waiting for the disk.
+fn save_json(path: &std::path::Path, value: &impl serde::Serialize) {
+    let Ok(text) = serde_json::to_string(value) else {
+        return;
+    };
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, text);
+    });
+}
+
 /// What a cover wall is recognised by after a rebuild: its sensor, and how many
 /// earlier walls show the same one.
 fn wall_key(walls: &[build_ui::WallCard], i: usize) -> (Arc<str>, usize) {
@@ -2445,5 +2478,40 @@ views:
         slint::platform::update_timers_and_animations();
         assert_eq!(value(), "3 W", "and are drawn together");
         assert_eq!(f.app.borrow().history["sensor.x"].len(), 3, "none is lost");
+    }
+
+    #[test]
+    fn graphs_and_cameras_of_hidden_views_wait_until_shown() {
+        let mut f = fixture(
+            "
+views:
+  - cards: [{ type: tile, entity: light.x }]
+  - cards:
+      - type: history-graph
+        entities: [sensor.x]
+      - type: picture-entity
+        entity: camera.x
+",
+        );
+        f.app.borrow_mut().base_url = Some("http://ha".into());
+        let frames = |f: &mut Fixture| {
+            let camera = |c: &HaCommand| matches!(c, HaCommand::FetchArtwork { .. });
+            f.commands().iter().filter(|c| camera(c)).count()
+        };
+        let plots = |f: &Fixture| {
+            let mut n = 0;
+            let app = f.app.borrow();
+            let graph = &app.built.as_ref().unwrap().graphs[0];
+            graph.slot.update(|l| n = l.plots.row_count());
+            n
+        };
+        f.set_state("camera.x", "idle", json!({ "entity_picture": "/api/c" }));
+        f.set_state("sensor.x", "1", json!({ "unit_of_measurement": "W" }));
+        f.app.borrow_mut().refresh_cameras();
+        f.draw();
+        assert_eq!((plots(&f), frames(&mut f)), (0, 0), "hidden");
+        f.ui.set_current_view(1);
+        f.draw();
+        assert_eq!((plots(&f), frames(&mut f)), (1, 1), "shown");
     }
 }

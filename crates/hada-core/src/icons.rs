@@ -62,6 +62,10 @@ impl IconResolver {
         self.resources = resources;
     }
 
+    pub fn resources(&self) -> &IconResources {
+        &self.resources
+    }
+
     pub fn has_resources(&self) -> bool {
         !self.resources.is_empty()
     }
