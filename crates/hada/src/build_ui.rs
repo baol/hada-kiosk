@@ -1153,6 +1153,7 @@ impl Builder<'_> {
         let rows_model = Rc::new(VecModel::from(rows));
         let data = ViewData {
             title: v.title.as_str().into(),
+            subview: v.subview,
             glyph: glyph_str(v.icon.as_deref().unwrap_or("mdi:view-dashboard")),
             path: v.path.as_str().into(),
             is_sections,
@@ -2109,6 +2110,7 @@ impl Builder<'_> {
                     row.secondary = secondary_text(s, self.ctx.store.get(&entity.entity_id)).into();
                 }
                 if let Some(a) = tap_action {
+                    row.tappable = matches!(a.unconfirmed(), ActionSpec::Navigate(_));
                     self.cards[card_id]
                         .row_actions
                         .insert(entity.entity_id.to_string(), TapAction::on(entity, a));

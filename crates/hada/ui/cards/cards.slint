@@ -139,6 +139,10 @@ export component EntityRow {
     in property <bool> state-color;
     // Markdown lines (4) take the height of their text: plain lines stay close.
     min-height: root.data.kind == 2 ? 9px : (root.data.kind == 1 ? 36px : (root.data.kind == 4 ? 0px : Theme.row-h));
+    // Under the controls: they keep their own taps.
+    if root.data.tappable && root.data.kind == 0: TouchArea {
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.data.entity-id, ActionKind.row-action, 0, root.card-id); }
+    }
     VerticalLayout {
         if root.data.kind == 0 || root.data.kind == 5: HorizontalLayout {
             spacing: 12px;

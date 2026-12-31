@@ -27,6 +27,7 @@ pub struct ViewConfig {
     #[serde(rename = "type")]
     pub view_type: Option<String>,
     pub subview: bool,
+    pub back_path: Option<String>,
     pub badges: Vec<BadgeConfig>,
     pub cards: Vec<CardConfig>,
     pub sections: Vec<SectionConfig>,

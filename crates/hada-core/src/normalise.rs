@@ -56,6 +56,7 @@ fn normalise_view(v: &ViewConfig, index: usize) -> View {
         path,
         icon: v.icon.clone(),
         subview: v.subview,
+        back_path: v.back_path.clone(),
         badges,
         layout,
     }
@@ -1295,6 +1296,38 @@ views:
         );
         assert_eq!(entity_tap("lock.door", None), None);
         assert_eq!(entity_tap("script.bed", Some(&cfg("none"))), None);
+    }
+
+    #[test]
+    fn navigation_paths() {
+        let yaml = "
+views:
+  - { title: First, subview: true, path: first }
+  - { title: Second }
+  - { title: Third, path: third, back_path: /lovelace/first }
+";
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        for (own, path, view) in [
+            (None, "/lovelace/third", Some(2)),
+            (None, "third", Some(2)),
+            (None, "/lovelace/third/", Some(2)),
+            (None, "/lovelace/third?edit=1#x", Some(2)),
+            (None, "/lovelace/1", Some(1)),
+            (None, "/lovelace/2", Some(2)),
+            // The dashboard alone: its first view that is no subview.
+            (None, "/lovelace", Some(1)),
+            (None, "/lovelace/gone", None),
+            // Titles are not paths.
+            (None, "Second", None),
+            (None, "/kiosk/third", None),
+            (None, "#x", None),
+            (None, "", None),
+            (Some("kiosk"), "/kiosk/third", Some(2)),
+            (Some("kiosk"), "/lovelace/third", None),
+        ] {
+            assert_eq!(d.view_at(path, own), view, "{path} on {own:?}");
+        }
+        assert_eq!(d.views[2].back_path.as_deref(), Some("/lovelace/first"));
     }
 
     #[test]
