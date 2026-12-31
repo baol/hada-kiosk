@@ -166,12 +166,33 @@ pub struct MapCard {
     pub height: u32,
 }
 
+/// What a tap runs.
+#[derive(Clone, Default)]
+pub struct TapAction {
+    pub entity: Option<Arc<str>>,
+    /// The name shown on the card, for the question of a `confirmation`.
+    pub name: Option<String>,
+    /// `None` with an entity toggles it.
+    pub spec: Option<ActionSpec>,
+}
+
+impl TapAction {
+    fn on(entity: &EntityRef, spec: &ActionSpec) -> Self {
+        TapAction {
+            entity: Some(entity.entity_id.clone()),
+            name: entity.name.clone(),
+            spec: Some(spec.clone()),
+        }
+    }
+}
+
 pub struct CardCtx {
     pub slot: Option<CardSlot>,
     /// Entities behind the header toggle.
     pub header_ids: Vec<Arc<str>>,
-    /// Synthetic row keys → configured actions (button rows / button cards).
-    pub row_actions: HashMap<String, (Option<Arc<str>>, Option<ActionSpec>)>,
+    /// Synthetic row keys → configured actions (button rows / button cards);
+    /// "tap" is a tile's header.
+    pub row_actions: HashMap<String, TapAction>,
 }
 
 pub struct ViewBuild {
@@ -857,7 +878,7 @@ impl Builder<'_> {
                 row.tappable = true;
                 self.cards[badge_card].row_actions.insert(
                     b.entity.entity_id.to_string(),
-                    (Some(b.entity.entity_id.clone()), Some(tap.clone())),
+                    TapAction::on(&b.entity, tap),
                 );
             }
             let index = badges_model.row_count();
@@ -1103,13 +1124,18 @@ impl Builder<'_> {
                 features,
                 hide_state,
                 vertical,
-                tap_toggles,
+                tap,
                 state_content,
             } => {
                 leaf.kind = 0;
                 leaf.hide_state = *hide_state;
                 leaf.vertical = *vertical;
-                leaf.tap_toggles = *tap_toggles;
+                if let Some(tap) = tap {
+                    leaf.tap_toggles = true;
+                    self.cards[card_id]
+                        .row_actions
+                        .insert("tap".into(), TapAction::on(entity, tap));
+                }
                 // A select tile lists its options on a tap, so its row carries the control.
                 let interactive = domain::is_select(entity.domain());
                 if state_content.is_empty() {
@@ -1300,9 +1326,14 @@ impl Builder<'_> {
                 leaf.heading_subtitle = *subtitle;
                 let key = format!("card:{card_id}");
                 if action.is_some() {
-                    self.cards[card_id]
-                        .row_actions
-                        .insert(key.clone(), (None, action.clone()));
+                    self.cards[card_id].row_actions.insert(
+                        key.clone(),
+                        TapAction {
+                            entity: None,
+                            name: Some(text.clone()),
+                            spec: action.clone(),
+                        },
+                    );
                 }
                 // rows[0]: the heading itself; the rest: its entity badges.
                 rows_model.push(RowData {
@@ -1371,7 +1402,11 @@ impl Builder<'_> {
                 let key = format!("card:{card_id}");
                 self.cards[card_id].row_actions.insert(
                     key.clone(),
-                    (entity.as_ref().map(|e| e.entity_id.clone()), action.clone()),
+                    TapAction {
+                        entity: entity.as_ref().map(|e| e.entity_id.clone()),
+                        name: name.clone(),
+                        spec: action.clone(),
+                    },
                 );
                 if let Some(e) = entity {
                     let mut row = self.entity_row(e, false, None, 0);
@@ -1526,7 +1561,11 @@ impl Builder<'_> {
                     let on = target.as_ref().or(entity.as_ref());
                     self.cards[card_id].row_actions.insert(
                         row_key.clone(),
-                        (on.map(|e| e.entity_id.clone()), action.clone()),
+                        TapAction {
+                            entity: on.map(|e| e.entity_id.clone()),
+                            name: on.and_then(|e| e.name.clone()),
+                            spec: action.clone(),
+                        },
                     );
                 }
                 rows_model.push(RowData {
@@ -1813,10 +1852,9 @@ impl Builder<'_> {
                     row.secondary = secondary_text(s, self.ctx.store.get(&entity.entity_id)).into();
                 }
                 if let Some(a) = tap_action {
-                    self.cards[card_id].row_actions.insert(
-                        entity.entity_id.to_string(),
-                        (Some(entity.entity_id.clone()), Some(a.clone())),
-                    );
+                    self.cards[card_id]
+                        .row_actions
+                        .insert(entity.entity_id.to_string(), TapAction::on(entity, a));
                 }
                 rows_model.push(row);
                 self.index
@@ -1851,9 +1889,14 @@ impl Builder<'_> {
                 action,
             } => {
                 let key = format!("row:{card_id}:{}", rows_model.row_count());
-                self.cards[card_id]
-                    .row_actions
-                    .insert(key.clone(), (None, action.clone()));
+                self.cards[card_id].row_actions.insert(
+                    key.clone(),
+                    TapAction {
+                        entity: None,
+                        name: name.clone(),
+                        spec: action.clone(),
+                    },
+                );
                 rows_model.push(RowData {
                     kind: 3,
                     entity_id: key.into(),

@@ -1,9 +1,9 @@
 //! UI-thread application state: owns the Slint models, applies Home Assistant
 //! events to them and turns UI actions into service calls.
 
-use crate::build_ui::{self, Built, CardSlot, Ctx, RowRef};
-use crate::{ActionKind, Actions, AppWindow, Picker, WallSearchAction};
-use hada_core::actions::{header_toggle, Action, EntityAction};
+use crate::build_ui::{self, Built, CardSlot, Ctx, RowRef, TapAction};
+use crate::{ActionKind, Actions, AppWindow, LastTap, Picker, Question, WallSearchAction};
+use hada_core::actions::{header_toggle, Action, EntityAction, ServiceCall};
 use hada_core::ha::{HaCommand, HaEvent};
 use hada_core::icons::{IconResolver, IconResources};
 use hada_core::model::{ActionSpec, Dashboard, EntityRef, Feature, ModeList};
@@ -48,6 +48,8 @@ pub fn scroll_to(ui: &AppWindow, y: f32) {
 }
 
 pub struct App {
+    /// Waiting for a yes: the entity acted on and what to call.
+    asked: Option<(Option<Arc<str>>, ServiceCall)>,
     ui: slint::Weak<AppWindow>,
     cmd_tx: Option<UnboundedSender<HaCommand>>,
     pub store: StateStore,
@@ -178,6 +180,7 @@ impl App {
         let app = Rc::new(RefCell::new(App {
             ui: ui.as_weak(),
             cmd_tx,
+            asked: None,
             store: StateStore::new(),
             icons,
             dashboard: None,
@@ -224,6 +227,8 @@ impl App {
             .on_action(|entity_id, kind, value, card_id| {
                 with_app(|app| app.on_action(entity_id.as_str(), kind, value, card_id));
             });
+        ui.global::<Actions>()
+            .on_answer(|yes| with_app(|app| app.answer(yes)));
         ui.global::<Actions>().on_open_select(|entity_id, list| {
             with_app(|app| app.open_select(entity_id.as_str(), ModeList::from_index(list)));
         });
@@ -1630,6 +1635,81 @@ impl App {
         }
     }
 
+    /// Run a configured action, after its question if it has one.
+    fn run_tap(&mut self, tap: &TapAction) {
+        let target = tap.entity.as_deref().unwrap_or("");
+        let ea = match (tap.spec.as_ref().map(ActionSpec::unconfirmed), &tap.entity) {
+            (Some(spec @ (ActionSpec::PerformAction { .. } | ActionSpec::Toggle)), _) => {
+                EntityAction::from_spec(target, spec)
+            }
+            (None, Some(e)) => Some(EntityAction::new(e, Action::Toggle)),
+            _ => None,
+        };
+        let Some(call) = ea.and_then(|a| a.to_service_call()) else {
+            tracing::info!("the action is not a service call ({:?})", tap.spec);
+            return;
+        };
+        match &tap.spec {
+            Some(ActionSpec::Confirm { text, .. }) => {
+                let question = text.clone().unwrap_or_else(|| self.question(tap, &call));
+                self.ask(&question, tap.entity.clone(), call);
+            }
+            _ => self.run_call(tap.entity.as_ref(), call),
+        }
+    }
+
+    /// The question for an action whose `confirmation` has no text.
+    fn question(&self, tap: &TapAction, call: &ServiceCall) -> String {
+        let shown = |id: &Arc<str>| {
+            let entity = EntityRef {
+                entity_id: id.clone(),
+                name: None,
+                icon: None,
+            };
+            build_ui::display_name(&entity, self.store.get(id))
+        };
+        let name = tap.name.clone().or_else(|| tap.entity.as_ref().map(shown));
+        let template = match (tap.spec.as_ref().map(ActionSpec::unconfirmed), &name) {
+            (Some(ActionSpec::Toggle), _) => self.locale.ask_toggle,
+            (_, Some(_)) => self.locale.ask_run_on,
+            (_, None) => self.locale.ask_run,
+        };
+        let action = format!("{}.{}", call.domain, call.service);
+        template
+            .replace("{action}", &action)
+            .replace("{name}", &name.unwrap_or_default())
+    }
+
+    /// Ask before `call`, with "yes" in the other half of the window than the tap.
+    fn ask(&mut self, text: &str, entity: Option<Arc<str>>, call: ServiceCall) {
+        let Some(ui) = self.ui() else { return };
+        let window = ui.window();
+        let height = window.size().to_logical(window.scale_factor()).height;
+        let question = ui.global::<Question>();
+        question.set_text(text.into());
+        question.set_yes(self.locale.yes.into());
+        question.set_no(self.locale.no.into());
+        question.set_yes_below(ui.global::<LastTap>().get_y() < height / 2.0);
+        question.set_open(true);
+        self.asked = Some((entity, call));
+    }
+
+    fn answer(&mut self, yes: bool) {
+        if let Some(ui) = self.ui() {
+            ui.global::<Question>().set_open(false);
+        }
+        if let Some((entity, call)) = self.asked.take().filter(|_| yes) {
+            self.run_call(entity.as_ref(), call);
+        }
+    }
+
+    fn run_call(&mut self, entity: Option<&Arc<str>>, call: ServiceCall) {
+        if let Some(e) = entity {
+            self.mark_pending(e);
+        }
+        self.send(call);
+    }
+
     fn on_action(&mut self, entity_id: &str, kind: ActionKind, value: f32, card_id: i32) {
         let pct = value.round().clamp(0.0, 255.0) as u8;
         let action = match kind {
@@ -1696,29 +1776,11 @@ impl App {
                 else {
                     return;
                 };
-                let Some((entity, spec)) = ctx.row_actions.get(entity_id).cloned() else {
+                let Some(tap) = ctx.row_actions.get(entity_id).cloned() else {
                     tracing::warn!("no action configured for {entity_id}");
                     return;
                 };
-                let target = entity.as_deref().unwrap_or("");
-                let ea = match (&spec, entity.as_ref()) {
-                    (Some(ActionSpec::PerformAction { .. }) | Some(ActionSpec::Toggle), _) => {
-                        EntityAction::from_spec(target, spec.as_ref().unwrap())
-                    }
-                    (None, Some(e)) => Some(EntityAction::new(e, Action::Toggle)),
-                    _ => None,
-                };
-                match ea.and_then(|a| a.to_service_call()) {
-                    Some(call) => {
-                        if let Some(e) = entity {
-                            self.mark_pending(&e);
-                        }
-                        self.send(call);
-                    }
-                    None => {
-                        tracing::info!("action for {entity_id} is not a service call ({spec:?})")
-                    }
-                }
+                self.run_tap(&tap);
                 return;
             }
         };
@@ -1730,14 +1792,16 @@ impl App {
                 .as_ref()
                 .and_then(|b| b.cards.get(card_id as usize))
             {
-                if let Some((_, Some(spec))) = ctx.row_actions.get(entity_id) {
-                    if let Some(ea) = EntityAction::from_spec(entity_id, spec) {
-                        if let Some(call) = ea.to_service_call() {
-                            self.mark_pending(&Arc::from(entity_id));
-                            self.send(call);
-                        }
-                        return;
-                    }
+                let runs = |spec: &ActionSpec| {
+                    matches!(
+                        spec.unconfirmed(),
+                        ActionSpec::Toggle | ActionSpec::PerformAction { .. }
+                    )
+                };
+                let tap = ctx.row_actions.get(entity_id);
+                if let Some(tap) = tap.filter(|t| t.spec.as_ref().is_some_and(runs)).cloned() {
+                    self.run_tap(&tap);
+                    return;
                 }
             }
         }
@@ -1930,12 +1994,7 @@ views:
 
         /// Tap the window, as a finger does.
         fn tap(&self, x: f32, y: f32) {
-            use slint::platform::{PointerEventButton, WindowEvent};
-            let position = slint::LogicalPosition::new(x, y);
-            let button = PointerEventButton::Left;
-            let window = self.ui.window();
-            window.dispatch_event(WindowEvent::PointerPressed { position, button });
-            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            crate::headless::tap(self.ui.window(), x, y);
         }
 
         // In `PANEL` the box is 872 px wide from (128, 72), 60 px below the top of
@@ -1999,6 +2058,124 @@ views:
 
     fn published(topic: &str, id: &str) -> (String, String) {
         (topic.into(), id.into())
+    }
+
+    /// Three buttons down the window, each asking before it runs.
+    const ASKING: &str = r#"
+views:
+  - type: panel
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: button
+            entity: input_boolean.x
+            name: Lamp
+            tap_action: { action: toggle, confirmation: { text: "Really switch it?" } }
+          - type: button
+            name: Garden
+            tap_action:
+              action: perform-action
+              perform_action: script.water
+              confirmation: true
+          - type: tile
+            entity: input_boolean.x
+            icon_tap_action: { action: toggle, confirmation: true }
+          - type: entities
+            entities:
+              - entity: input_boolean.x
+                name: Row
+                tap_action: { action: toggle, confirmation: true }
+"#;
+
+    impl Fixture {
+        /// Tap the `card`th card with an action of `ASKING` by its key; the question asked.
+        fn ask(&mut self, key: &str, kind: ActionKind) -> String {
+            self.commands();
+            let card_id = {
+                let app = self.app.borrow();
+                let cards = &app.built.as_ref().unwrap().cards;
+                let has = |c: &crate::build_ui::CardCtx| c.row_actions.contains_key(key);
+                cards.iter().position(has).unwrap() as i32
+            };
+            let actions = self.ui.global::<Actions>();
+            actions.invoke_action(key.into(), kind, 0.0, card_id);
+            assert!(self.commands().is_empty(), "ran without asking");
+            let question = self.ui.global::<Question>();
+            assert!(question.get_open(), "no question");
+            question.get_text().into()
+        }
+
+        fn answer(&mut self, yes: bool) -> Vec<String> {
+            self.ui.global::<Actions>().invoke_answer(yes);
+            assert!(!self.ui.global::<Question>().get_open());
+            self.calls()
+        }
+
+        fn calls(&mut self) -> Vec<String> {
+            let call = |c| match c {
+                HaCommand::CallService(c) => Some(format!("{}.{}", c.domain, c.service)),
+                _ => None,
+            };
+            self.commands().into_iter().filter_map(call).collect()
+        }
+    }
+
+    #[test]
+    fn a_confirmation_runs_the_action_only_on_yes() {
+        let mut f = fixture(ASKING);
+        for (key, kind, question) in [
+            ("input_boolean.x", ActionKind::Toggle, "Toggle Row?"),
+            ("tap", ActionKind::RowAction, "Toggle x?"),
+        ] {
+            assert_eq!(f.ask(key, kind), question);
+            assert!(f.answer(false).is_empty());
+            f.ask(key, kind);
+            assert_eq!(f.answer(true), ["input_boolean.toggle"]);
+            // Answered once: a second yes has nothing left to run.
+            assert!(f.answer(true).is_empty());
+        }
+    }
+
+    #[test]
+    fn yes_is_away_from_the_finger_and_a_tap_beside_the_answers_is_no() {
+        let mut f = fixture(ASKING);
+        f.draw();
+        // The first button is at the top: no is there, yes in the lower half.
+        f.tap(500.0, 60.0);
+        let question = f.ui.global::<Question>();
+        assert!(question.get_open());
+        assert_eq!(question.get_text(), "Really switch it?");
+        assert!(f.calls().is_empty());
+        f.draw();
+        f.tap(500.0, 150.0);
+        assert!(!f.ui.global::<Question>().get_open());
+        assert!(f.calls().is_empty(), "no");
+        f.tap(500.0, 60.0);
+        f.draw();
+        f.tap(500.0, 450.0);
+        assert_eq!(f.calls(), ["input_boolean.toggle"]);
+        f.tap(500.0, 60.0);
+        f.draw();
+        f.tap(20.0, 450.0);
+        assert!(!f.ui.global::<Question>().get_open());
+        assert!(f.calls().is_empty(), "beside the buttons");
+
+        // Tapped low in the window: the other way round.
+        f.ui.global::<LastTap>().set_y(500.0);
+        let key = {
+            let app = f.app.borrow();
+            let cards = &app.built.as_ref().unwrap().cards;
+            let mut taps = cards.iter().flat_map(|c| c.row_actions.iter());
+            let garden = taps.find(|(_, t)| t.name.as_deref() == Some("Garden"));
+            garden.unwrap().0.clone()
+        };
+        assert_eq!(
+            f.ask(&key, ActionKind::RowAction),
+            "Run script.water on Garden?"
+        );
+        f.draw();
+        f.tap(500.0, 150.0);
+        assert_eq!(f.calls(), ["script.water"]);
     }
 
     #[test]

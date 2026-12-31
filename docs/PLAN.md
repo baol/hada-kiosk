@@ -8,7 +8,7 @@ group, the most widely used comes first.
 
 hada opens no windows on a tap, with three exceptions decided for a kiosk:
 the option list of a select or a mode dropdown (as HA's dropdowns), the
-confirmation prompt (P1.5) and the QR code for links (P3.3). Anything else
+confirmation prompt and the QR code for links (P3.3). Anything else
 that would need one is out of scope (end of this file).
 
 [AGENTS.md](../AGENTS.md) says how to pick up an item and how to update this
@@ -37,8 +37,7 @@ heater, humidifier) is another `ModeList`. Colour sliders use
 first:
 1. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
    `cover-position-favorite`, `cover-tilt-favorite`
-2. Security: `alarm-modes`, `lock-commands`, `lock-open-door` (these need
-   P1.5 when the card asks for confirmation)
+2. Security: `alarm-modes`, `lock-commands`, `lock-open-door`
 3. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
    `lawn-mower-commands`
 4. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
@@ -86,17 +85,6 @@ entities rows, picture cards, badges, heading entities), with HA's defaults
 whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well,
   with tests in `normalise.rs`.
-
-### P1.5 `confirmation` on actions — doing (`confirm-actions`)
-An action's `confirmation` (`text`, `exemptions`) is not read, so the action
-runs at once. Ask first, made for a kiosk: a modal over the whole panel with
-a clear title (the `text`, or "Run <action> on <name>?") and only two big
-buttons, Yes and No. Yes is not where the finger was: when the tap was in the
-upper half, Yes is in the lower half, and the other way round. A tap outside
-the buttons is No. `exemptions` need the logged-in user (P2.2); until then
-every user is asked.
-- Done when: an action with `confirmation: true` asks first and runs only on
-  Yes, in a `--screenshot` test of the modal and in the app.
 
 ### P1.6 `tap_action` of tiles and glance items — todo
 A tile's `tap_action` is not read: its header toggles by `icon_tap_action` (or
@@ -153,7 +141,8 @@ Both count as met (`visibility.rs`), so cards meant for one user show to all.
 Ask `auth/current_user` once after login; `location` needs the person or
 device tracker of that user. Templates need the same user: Home Assistant's
 markdown card passes `user` (the name) as a template variable, so a template
-that greets the user renders it empty today.
+that greets the user renders it empty today. A `confirmation` with
+`exemptions` asks everyone until the user is known.
 
 ### P2.3 Dashboards without a stored config — todo
 A dashboard that uses a strategy (the auto-generated overview, `strategy:` in

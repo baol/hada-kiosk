@@ -1,10 +1,11 @@
 import { Theme } from "theme.slint";
-import { Icon } from "widgets/widgets.slint";
-import { CardView, Actions, Picker, Viewport } from "cards/cards.slint";
+import { Icon, LastTap } from "widgets/widgets.slint";
+import { CardView, Actions, Picker, Question, Viewport } from "cards/cards.slint";
 import { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind } from "types.slint";
 
 export { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind, WallTile, WallKey, WallSearchAction } from "types.slint";
-export { Actions, Picker } from "cards/cards.slint";
+export { Actions, Picker, Question } from "cards/cards.slint";
+export { LastTap } from "widgets/widgets.slint";
 
 component Badge {
     in property <RowData> data;
@@ -25,7 +26,7 @@ component Badge {
     }
     ta := TouchArea {
         enabled: root.data.tappable && !root.data.unavailable;
-        clicked => { Actions.action(root.data.entity-id, ActionKind.row-action, 0, root.card-id); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.data.entity-id, ActionKind.row-action, 0, root.card-id); }
     }
 }
 
@@ -223,6 +224,64 @@ component SelectPicker {
     }
 }
 
+component AnswerButton {
+    in property <string> text;
+    in property <color> color;
+    callback clicked();
+    Rectangle {
+        border-radius: Theme.radius;
+        background: ta.pressed ? Theme.pressed : root.color;
+        Text { text: root.text; color: Theme.text; font-size: Theme.font-xl; font-weight: 500; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// "Are you sure?" over the whole panel. The two answers are in different halves,
+// so tapping twice in one place never says yes; a tap beside them is a no.
+component QuestionView {
+    property <length> text-h: min(root.height * 0.3, 240px);
+    property <length> button-h: min(root.height * 0.28, 180px);
+    property <length> button-w: min(root.width - 48px, 560px);
+    property <length> upper: root.height / 2 - root.text-h / 2 - root.button-h;
+    property <length> lower: root.height / 2 + root.text-h / 2;
+    Rectangle {
+        background: Theme.bg.with-alpha(0.94);
+        TouchArea { clicked => { Actions.answer(false); } }
+    }
+    Text {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: min(root.width - 48px, 800px);
+        height: root.text-h - 24px;
+        text: Question.text;
+        color: Theme.text;
+        font-size: 24px;
+        font-weight: 500;
+        wrap: word-wrap;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    AnswerButton {
+        x: (root.width - self.width) / 2;
+        y: Question.yes-below ? root.lower : root.upper;
+        width: root.button-w;
+        height: root.button-h;
+        text: Question.yes;
+        color: Theme.primary;
+        clicked => { Actions.answer(true); }
+    }
+    AnswerButton {
+        x: (root.width - self.width) / 2;
+        y: Question.yes-below ? root.upper : root.lower;
+        width: root.button-w;
+        height: root.button-h;
+        text: Question.no;
+        color: Theme.card-raised;
+        clicked => { Actions.answer(false); }
+    }
+}
+
 component Content inherits Flickable {
     in property <ViewData> view;
     in property <length> avail-width;
@@ -360,6 +419,12 @@ export component AppWindow inherits Window {
     }
     // Over everything else, so it is drawn last.
     if Picker.open: SelectPicker {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+    }
+    if Question.open: QuestionView {
         x: 0;
         y: 0;
         width: root.width;
