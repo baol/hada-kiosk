@@ -274,6 +274,8 @@ pub enum CardKind {
     /// come from the registries once connected.
     Area {
         area: String,
+        /// Its `area-controls` feature. `None`: a toggle per entity.
+        controls: Option<crate::area::AreaControls>,
     },
     /// `history-graph`: the last `hours` of each entity, as lines (numbers) or
     /// timelines (other states).
@@ -844,9 +846,14 @@ impl CardNode {
                 out.insert(b.entity.entity_id.clone());
                 b.visibility.iter().for_each(|c| c.collect_entities(out));
             }),
-            CardKind::Button { entity: None, .. }
-            | CardKind::Markdown { .. }
-            | CardKind::Area { .. } => {}
+            CardKind::Button { entity: None, .. } | CardKind::Markdown { .. } => {}
+            CardKind::Area { controls, .. } => {
+                let only = controls.iter().flat_map(|c| &c.only).flatten();
+                out.extend(only.filter_map(|c| match c {
+                    crate::area::AreaControl::Entity(id) => Some(id.clone()),
+                    _ => None,
+                }));
+            }
         }
     }
 
@@ -928,7 +935,7 @@ impl Dashboard {
     pub fn area_ids(&self) -> Vec<String> {
         let mut out = Vec::new();
         self.for_each_card(&mut |c| {
-            if let CardKind::Area { area } = &c.kind {
+            if let CardKind::Area { area, .. } = &c.kind {
                 if !out.contains(area) {
                     out.push(area.clone());
                 }
