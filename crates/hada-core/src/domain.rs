@@ -339,6 +339,9 @@ pub enum Control {
     /// A cover's favourite positions (crate::favorites).
     PositionButtons,
     OpenDoor,
+    TrendGraph,
+    /// The value's place between the lowest and the highest one, 0 to 1.
+    BarGauge(f64),
     /// A media player's playback buttons (`crate::media::playback_buttons`).
     Playback,
     /// − volume + (`step`), and mute.
@@ -781,6 +784,10 @@ fn number_slider(st: &EntityState) -> SliderSpec {
 }
 
 /// Controls for a tile card's feature list.
+fn is_measured(s: &EntityState) -> bool {
+    s.unit().is_some() || s.attr_str("state_class").is_some()
+}
+
 pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntityState>) -> Control {
     let domain = domain_of(entity_id);
     match feature {
@@ -963,6 +970,22 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                     && (light_supports_color(s) || light_supports_color_temp(s)) =>
             {
                 Control::ColorFavorites
+            }
+            _ => Control::None,
+        },
+        // As in HA: sensors with a unit or a state class.
+        Feature::TrendGraph { .. } => match st {
+            Some(s) if domain == "sensor" && is_measured(s) => Control::TrendGraph,
+            _ => Control::None,
+        },
+        Feature::BarGauge { min, max, .. } => match st {
+            Some(s) if domain == "sensor" && is_measured(s) && min < max => {
+                match s.state.trim().parse::<f64>() {
+                    Ok(v) if v.is_finite() => {
+                        Control::BarGauge(((v - min) / (max - min)).clamp(0.0, 1.0))
+                    }
+                    _ => Control::None,
+                }
             }
             _ => Control::None,
         },

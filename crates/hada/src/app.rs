@@ -1017,22 +1017,19 @@ impl App {
     fn graph_width(&mut self, card_id: i32, width: f32) {
         let view = self.current_view();
         let Some(built) = &mut self.built else { return };
-        let Some(g) = built
-            .graphs
-            .iter_mut()
-            .find(|g| g.card_id as i32 == card_id)
-        else {
-            return;
-        };
-        if g.plot_width.is_some_and(|w| (w - width).abs() < 1.0) {
-            return;
+        // A tile can have several graphs, all as wide.
+        let mut changed = Vec::new();
+        for g in &mut built.graphs {
+            let same = g.plot_width.is_some_and(|w| (w - width).abs() < 1.0);
+            if g.card_id as i32 != card_id || same {
+                continue;
+            }
+            g.plot_width = Some(width);
+            // A view not on screen is laid out too: its graphs are drawn when it is shown.
+            if g.view == view {
+                changed.push(g.clone());
+            }
         }
-        g.plot_width = Some(width);
-        // A view not on screen is laid out too: its graphs are drawn when it is shown.
-        if g.view != view {
-            return;
-        }
-        let g = g.clone();
         let src = crate::graph::Sources {
             store: &self.store,
             history: &self.history,
@@ -1041,7 +1038,9 @@ impl App {
             locale: self.locale,
             now: hada_core::timefmt::now_unix(),
         };
-        g.slot.update(|leaf| crate::graph::fill(leaf, &g, &src));
+        for g in changed {
+            g.slot.update(|leaf| crate::graph::fill(leaf, &g, &src));
+        }
     }
 
     /// A history graph's entity changed: add the state to its line, drawn by
@@ -1057,7 +1056,10 @@ impl App {
                 {
                     Some(*hours)
                 }
-                crate::graph::GraphSpec::Sensor { entity, hours } if entity.entity_id == *id => {
+                crate::graph::GraphSpec::Sensor { entity, hours }
+                | crate::graph::GraphSpec::Trend { entity, hours, .. }
+                    if entity.entity_id == *id =>
+                {
                     Some(*hours)
                 }
                 _ => None,
@@ -2864,6 +2866,79 @@ views:
         assert_eq!(f.calls(), ["counter.decrement", "counter.reset"]);
         f.set_state("counter.y", "0", json!({ "minimum": 0, "maximum": null }));
         assert_eq!(enabled(&f), [false, true, true]);
+    }
+
+    /// The first feature of the first tile.
+    fn first_feature(f: &Fixture) -> Option<crate::FeatureData> {
+        let view = f.ui.get_views().row_data(0)?;
+        let columns = view.rows.row_data(0)?.sections;
+        let cards = columns.row_data(0)?.rows.row_data(0)?.cards;
+        let features = cards.row_data(0)?.leaf.features;
+        features.row_data(0)
+    }
+
+    #[test]
+    fn bar_gauge() {
+        let bar = |options: &str, state: &str, attrs: Value| {
+            let f = one_feature("sensor.y", &format!("bar-gauge{options}"));
+            f.set_state("sensor.y", state, attrs);
+            let feature = first_feature(&f).expect("no bar");
+            let c = feature.tint;
+            let color = format!("{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
+            (feature.kind == ControlKind::BarGauge).then_some((feature.value, color))
+        };
+        let ppm = json!({ "unit_of_measurement": "ppm" });
+        let plain = bar("", "40", ppm.clone()).unwrap();
+        assert_eq!(plain.0, 0.4);
+        assert_eq!(bar("", "140", ppm.clone()).unwrap().0, 1.0);
+        assert_eq!(
+            bar(", min: 400, max: 2000", "800", ppm.clone()).unwrap().0,
+            0.25
+        );
+        let levels = ", severity: { green: 0, yellow: 50, red: 80 }";
+        let color = |options: &str, state: &str| bar(options, state, ppm.clone()).unwrap().1;
+        assert_eq!(color(levels, "10"), "43a047");
+        assert_eq!(color(levels, "50"), "ffa600");
+        assert_eq!(color(levels, "99"), "db4437");
+        let segments = ", segments: [{ from: 30, color: '#112233' }, { from: 60, color: teal }]";
+        assert_eq!(color(segments, "45"), "112233");
+        assert_eq!(color(segments, "60"), "009688");
+        assert_eq!(
+            color(segments, "10"),
+            plain.1,
+            "below all: the tile's colour"
+        );
+        assert_eq!(bar("", "unavailable", ppm.clone()), None);
+        assert_eq!(bar("", "40", json!({})), None, "not a number");
+        assert_eq!(bar(", min: 5, max: 5", "5", ppm.clone()), None);
+    }
+
+    #[test]
+    fn trend_graph() {
+        let f = one_feature("sensor.y", "trend-graph, hours_to_show: 12");
+        let wanted = f
+            .app
+            .borrow()
+            .dashboard
+            .as_ref()
+            .unwrap()
+            .history_entities();
+        assert_eq!(wanted.get("sensor.y"), Some(&12));
+        f.set_state("sensor.y", "21", json!({ "unit_of_measurement": "°C" }));
+        let feature = first_feature(&f).expect("no graph");
+        assert_eq!(feature.kind, ControlKind::TrendGraph);
+        let now = hada_core::timefmt::now_unix();
+        let points = (0..50).map(|i| (now - 600.0 * f64::from(50 - i), (i % 9).to_string()));
+        let series = [("sensor.y".to_string(), points.collect())];
+        let before = feature.line;
+        f.app.borrow_mut().handle(HaEvent::History {
+            series: series.into_iter().collect(),
+        });
+        let line = first_feature(&f).unwrap().line;
+        assert!(line.len() > before.len() && line.starts_with('M'), "{line}");
+        // A sensor of words has no graph.
+        f.set_state("sensor.y", "windy", json!({}));
+        assert_eq!(first_feature(&f).unwrap().kind, ControlKind::None);
     }
 
     #[test]

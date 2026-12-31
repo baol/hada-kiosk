@@ -886,6 +886,15 @@ pub fn feature(f: &FeatureConfig) -> Feature {
             only: Vec::new(),
         },
         "lock-open-door" => Feature::LockOpenDoor,
+        "trend-graph" => Feature::TrendGraph {
+            hours: number(f, "hours_to_show").map_or(24, |h| h.clamp(1.0, 24.0 * 31.0) as u32),
+            detail: f.extra.get("detail") != Some(&serde_json::Value::Bool(false)),
+        },
+        "bar-gauge" => Feature::BarGauge {
+            min: number(f, "min").unwrap_or(0.0),
+            max: number(f, "max").unwrap_or(100.0),
+            levels: levels(f),
+        },
         "target-humidity" => Feature::TargetHumidity,
         "light-color-temp" => Feature::LightColorTemp,
         "light-color-favorites" => Feature::LightColorFavorites,
@@ -947,6 +956,31 @@ fn dropdown(f: &FeatureConfig, list: ModeList, key: &str) -> Feature {
 
 /// A climate mode feature: `style` (as in HA: hvac modes default to icons,
 /// the others to a dropdown) and the modes it names under `key`.
+fn number(f: &FeatureConfig, key: &str) -> Option<f64> {
+    f.extra.get(key)?.as_f64()
+}
+
+/// A bar gauge's colours, lowest first: its `segments:`, else its `severity:`.
+fn levels(f: &FeatureConfig) -> Vec<(f64, crate::state_color::Rgb)> {
+    let mut out: Vec<(f64, crate::state_color::Rgb)> =
+        match (f.extra.get("segments"), f.extra.get("severity")) {
+            (Some(serde_json::Value::Array(segments)), _) => segments
+                .iter()
+                .filter_map(|s| {
+                    let color = crate::state_color::parse(s.get("color")?.as_str()?)?;
+                    Some((s.get("from")?.as_f64()?, color))
+                })
+                .collect(),
+            (_, Some(severity)) => crate::state_color::SEVERITY
+                .iter()
+                .filter_map(|(name, color)| Some((severity.get(name)?.as_f64()?, *color)))
+                .collect(),
+            _ => Vec::new(),
+        };
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
 /// A mode feature that is always shown in the same way.
 fn modes_as(f: &FeatureConfig, list: ModeList, key: &str, style: ModeStyle) -> Feature {
     let only = names(f, key);

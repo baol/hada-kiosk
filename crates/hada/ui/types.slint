@@ -2,7 +2,7 @@
 // (Slint structs cannot contain themselves), so a grid card holds `LeafCard`
 // children and nested grids are not representable (they become placeholders).
 
-export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select, mode-buttons, hue-saturation, color-favorites, playback, volume-buttons, position-buttons, open-door }
+export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select, mode-buttons, hue-saturation, color-favorites, playback, volume-buttons, position-buttons, open-door, trend-graph, bar-gauge }
 
 // Slider semantics (what the float means) – mirrors hada_core::domain::SliderKind.
 export enum SliderKind { brightness-pct, fan-percentage, cover-position, cover-tilt, number, temperature, volume, humidity, color-temp, hue, saturation }
@@ -94,6 +94,10 @@ export struct FeatureData {
     tint: color,
     // media-player-playback: how many buttons a narrow tile shows.
     count-narrow: int,
+    // trend-graph: the line and the area under it, in a box `graph-width` wide.
+    line: string,
+    area: string,
+    graph-width: float,
 }
 
 

@@ -393,7 +393,7 @@ pub enum Row {
     Buttons(Vec<EntityRef>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Feature {
     Toggle,
     CoverOpenClose,
@@ -440,6 +440,19 @@ pub enum Feature {
     },
     /// `lock-open-door`: opens it, after a question.
     LockOpenDoor,
+    /// `trend-graph`: the last `hours` of a sensor as a line; not `detail`: one
+    /// mean value per hour.
+    TrendGraph {
+        hours: u32,
+        detail: bool,
+    },
+    /// `bar-gauge`: where the sensor's value is between `min` and `max`.
+    /// `levels`: the colour from a value on (none: the tile's).
+    BarGauge {
+        min: f64,
+        max: f64,
+        levels: Vec<(f64, Rgb)>,
+    },
     /// `media-player-playback`: a row of playback buttons. `controls`: the
     /// card's (None: HA's default row); `hide_disabled`: leave out the
     /// buttons that do not apply now instead of dimming them.
@@ -954,6 +967,18 @@ impl Dashboard {
                     graph_hours: Some(hours),
                     ..
                 } => (std::slice::from_ref(entity), *hours),
+                CardKind::Tile {
+                    entity, features, ..
+                } => {
+                    let hours = features.iter().filter_map(|f| match f {
+                        Feature::TrendGraph { hours, .. } => Some(*hours),
+                        _ => None,
+                    });
+                    match hours.max() {
+                        Some(hours) => (std::slice::from_ref(entity), hours),
+                        None => return,
+                    }
+                }
                 _ => return,
             };
             for e in entities {

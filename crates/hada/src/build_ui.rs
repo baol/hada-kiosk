@@ -1206,6 +1206,16 @@ impl Builder<'_> {
                     let idx = features_model.row_count();
                     let data = self.feature_data(entity, f, *color);
                     features_model.push(data);
+                    if let Feature::TrendGraph { hours, detail } = f {
+                        let spec = crate::graph::GraphSpec::Trend {
+                            entity: entity.clone(),
+                            hours: *hours,
+                            detail: *detail,
+                            features: features_model.clone(),
+                            index: idx,
+                        };
+                        self.graph(&mut leaf, slot.clone(), spec);
+                    }
                     self.index
                         .entry(entity.entity_id.clone())
                         .or_default()
@@ -1874,7 +1884,9 @@ impl Builder<'_> {
         slot: Option<CardSlot>,
         spec: crate::graph::GraphSpec,
     ) {
-        leaf.kind = 16;
+        if !matches!(spec, crate::graph::GraphSpec::Trend { .. }) {
+            leaf.kind = 16;
+        }
         let Some(slot) = slot else { return };
         let g = crate::graph::GraphRef {
             slot,
@@ -2218,6 +2230,8 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::ColorFavorites => ControlKind::ColorFavorites,
         Control::PositionButtons => ControlKind::PositionButtons,
         Control::OpenDoor => ControlKind::OpenDoor,
+        Control::TrendGraph => ControlKind::TrendGraph,
+        Control::BarGauge(_) => ControlKind::BarGauge,
         Control::Playback => ControlKind::Playback,
         Control::VolumeButtons(_) => ControlKind::VolumeButtons,
     }
@@ -2421,6 +2435,9 @@ pub fn fill_feature(
     f.pending = false;
     let control = domain::feature_control(id, feature, st);
     f.kind = control_kind(&control);
+    if let Control::BarGauge(value) = control {
+        f.value = value as f32;
+    }
     if let Control::Slider(sl) = &control {
         f.slider_kind = slider_kind(sl.kind);
         f.value = sl.value as f32;

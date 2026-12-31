@@ -26,20 +26,20 @@ brightness, fan speed (buttons or slider, `style:`), presets, direction and
 oscillation, favourite cover positions and tilts, alarm modes, lock commands
 and opening a door, vacuum and lawn mower commands, vacuum fan speed, valve
 open/close, position and favourites, water heater modes, humidifier toggle and
-modes, timer actions and presets, counter actions, numeric input, target
-temperature, update actions, media volume slider, select options, button, the
-climate hvac / preset / fan / swing / horizontal swing modes (`style: icons` or
-`dropdown`, and the list of modes to show), target humidity, light colour
-temperature, light colour (`controls: hue`, `saturation`, `hue_saturation`),
-light effect and light colour favourites (from the light's registry entry, else
-HA's defaults; read with `config/entity_registry/get_entries` at connect),
-media playback (HA's default row or `controls:`, dimmed or
-`hide_disabled_controls`), media source, sound mode and volume buttons. Mode
-lists reuse `ModeList` and the option list; a new list of modes is another
-`ModeList`. Colour sliders use `GradientSlider`. Missing, in groups; each group
-is one PR, the first group first:
-1. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
-   `precipitation-forecast`, `area-controls`
+modes, timer actions and presets, counter actions, trend graph, bar gauge,
+numeric input, target temperature, update actions, media volume slider, select
+options, button, the climate hvac / preset / fan / swing / horizontal swing
+modes (`style: icons` or `dropdown`, and the list of modes to show), target
+humidity, light colour temperature, light colour (`controls: hue`,
+`saturation`, `hue_saturation`), light effect and light colour favourites (from
+the light's registry entry, else HA's defaults; read with
+`config/entity_registry/get_entries` at connect), media playback (HA's default
+row or `controls:`, dimmed or `hide_disabled_controls`), media source, sound
+mode and volume buttons. Mode lists reuse `ModeList` and the option list; a new
+list of modes is another `ModeList`. Colour sliders use `GradientSlider`.
+Missing, in groups; each group is one PR, the first group first:
+1. Displays: `temperature-forecast`, `precipitation-forecast`,
+   `area-controls`
 
 ### P1.2 Markdown formatting — todo
 The markdown card shows each line as plain text: `#` headings, `**` and
