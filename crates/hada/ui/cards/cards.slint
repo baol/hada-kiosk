@@ -298,10 +298,11 @@ component FeatureRow {
             clicked => { Actions.action(root.feature.entity-id, ActionKind.mute, root.feature.muted ? 0 : 1, root.card-id); }
         }
         if root.feature.kind == ControlKind.open-close-stop: HorizontalLayout {
-            spacing: 8px;
-            IconButton { glyph: "\u{F005D}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.open, 0, root.card-id); } }
-            IconButton { glyph: "\u{F04DB}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.stop, 0, root.card-id); } }
-            IconButton { glyph: "\u{F0045}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.close, 0, root.card-id); } }
+            spacing: 6px;
+            // Three fit HA's narrowest tile (3 of 12 columns).
+            IconButton { compact: true; min-width: 22px; horizontal-stretch: 1; glyph: "\u{F005D}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.open, 0, root.card-id); } }
+            IconButton { compact: true; min-width: 22px; horizontal-stretch: 1; glyph: "\u{F04DB}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.stop, 0, root.card-id); } }
+            IconButton { compact: true; min-width: 22px; horizontal-stretch: 1; glyph: "\u{F0045}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.close, 0, root.card-id); } }
         }
         if root.feature.kind == ControlKind.press: IconButton {
             label: root.feature.label == "" ? "Press" : root.feature.label;

@@ -323,9 +323,9 @@ export component IconButton {
         HorizontalLayout {
             alignment: center;
             spacing: 6px;
-            // Compact buttons can shrink below 48px (a row of modes in a tile).
-            padding-left: root.compact ? 4px : 10px;
-            padding-right: root.compact ? 4px : 10px;
+            // Compact buttons can shrink to their icon (a row of them in a tile).
+            padding-left: root.compact ? 0px : 10px;
+            padding-right: root.compact ? 0px : 10px;
             if root.glyph != "": Icon {
                 glyph: root.glyph;
                 size: 22px;
