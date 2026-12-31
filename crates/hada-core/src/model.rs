@@ -215,9 +215,11 @@ pub enum CardKind {
     Markdown {
         /// The content as written; for a template, what it showed last is kept
         /// by the UI, and these lines stay empty.
-        lines: Vec<MarkdownLine>,
+        lines: Vec<crate::markdown::Line>,
         /// Content with `{{ }}` or `{% %}`: rendered by Home Assistant.
         template: Option<Template>,
+        /// `text_only`: without the card around it.
+        text_only: bool,
     },
     /// `heading` card: a section title or subtitle, an icon and entity badges.
     Heading {
@@ -356,12 +358,6 @@ impl Template {
     pub fn is_template(text: &str) -> bool {
         text.contains("{{") || text.contains("{%")
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MarkdownLine {
-    pub text: String,
-    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

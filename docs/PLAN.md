@@ -20,21 +20,7 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Markdown formatting — todo
-The markdown card shows each line as plain text: `#` headings, `**` and
-backticks are stripped, and a line that is only `[text](url)` becomes a link.
-Everything else shows as written: `*italic*`, lists (`- `, `1. `), links inside
-a sentence, `<ha-icon>`, images, tables, `<br>` and blank-line paragraphs.
-Templates (rendered by Home Assistant since the `render_template` work) often
-produce lists and bold text, so this shows on many cards.
-- Headings by level, bold and italic, bullet and numbered lists, inline links,
-  paragraphs; `text_only: true` (no card background) and `show_empty: false`
-  (no card when the text is empty).
-- Images and tables: later, as their own item, if they turn out common.
-- Done when: the demo's markdown cards render these in a `--screenshot`, with
-  tests of the parsing.
-
-### P1.2 `navigate` actions and subviews — todo
+### P1.1 `navigate` actions and subviews — todo
 A `navigate` tap, hold or double-tap action is parsed (`ActionSpec::Navigate`)
 but never run, so buttons and tiles that switch views do nothing. Subviews
 (`subview: true`) are listed in the view bar like any other view, which HA
@@ -50,7 +36,7 @@ does not do, and have no back button.
   back, and a link to another dashboard switches to it, in tests and in the
   app.
 
-### P1.3 `hold_action` and `double_tap_action` — todo
+### P1.2 `hold_action` and `double_tap_action` — todo
 `hold_action` is read into `CardConfig` and then ignored; `double_tap_action`
 is not read at all. Both go wherever `tap_action` is used (tile, button,
 entities rows, picture cards, badges, heading entities), with HA's defaults
@@ -134,6 +120,12 @@ Beside its picture and buttons HA's area card has `display_type` (`compact`,
 or `navigation_path`, and `aspect_ratio`. Without `area-controls` HA shows no
 buttons; hada shows one per light, switch and fan.
 - To decide in the PR: whether to follow HA there.
+
+### P2.12 More of markdown — todo
+Shown as plain text today: tables (their cells one after another), images (the
+alt text), `<ha-alert>` (no coloured box), `<ha-qr-code>` and `<font color>`.
+An `<ha-icon>` is drawn only at the start of a line. Links are coloured but do
+nothing (P3.3).
 
 ## P3: looks, custom cards and the rest
 

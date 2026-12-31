@@ -2,6 +2,7 @@
 //! rows up to date when states change.
 
 use crate::mdi;
+use crate::MarkdownLine;
 use crate::{
     CardData, CardRow, ColumnData, ControlKind, FeatureData, LeafCard, ModeButton, RowData,
     SectionRow, SliderKind, Track, ViewData,
@@ -10,6 +11,7 @@ use hada_core::actions::{Action, EntityAction, ServiceCall};
 use hada_core::area::{self, AreaControl};
 use hada_core::domain::{self, Control, SliderKind as CoreSliderKind};
 use hada_core::icons::IconResolver;
+use hada_core::markdown::{self, LineKind};
 use hada_core::model::*;
 use hada_core::state::{EntityState, StateStore};
 use hada_core::state_color::{self, Rgb};
@@ -359,6 +361,7 @@ pub struct Ctx<'a> {
     pub history: &'a HashMap<Arc<str>, hada_core::history::StateHistory>,
     pub statistics: &'a crate::graph::StatisticsStore,
     pub forecasts: &'a crate::graph::Forecasts,
+    pub templates: &'a hada_core::visibility::Rendered,
     /// Areas of area cards, by id (from the registries).
     pub areas: &'a HashMap<String, hada_core::area::Area>,
     /// Lights' favourite colours (from their registry entries).
@@ -522,29 +525,100 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
     .into()
 }
 
-/// The rows of a markdown card: one per line, a link's URL in `state_text`.
-pub fn markdown_rows(lines: &[hada_core::model::MarkdownLine]) -> Vec<RowData> {
-    lines
-        .iter()
-        .map(|l| RowData {
+/// The rows of a markdown card: one per line. Of a line that is only a link, the
+/// URL is in `state_text`.
+pub fn markdown_rows(lines: &[markdown::Line]) -> Vec<RowData> {
+    let line = |l: &markdown::Line| {
+        let mut md = MarkdownLine {
+            text: styled(&l.spans, matches!(l.kind, LineKind::Heading(_))),
+            gap: l.gap,
+            size: 15.0,
+            ..MarkdownLine::default()
+        };
+        // Styled text has one font: an icon is drawn only in front of it.
+        if let Some(icon) = l.spans.first().and_then(|s| s.icon.as_deref()) {
+            md.icon = glyph_str(icon);
+        }
+        match &l.kind {
+            LineKind::Text => {}
+            LineKind::Heading(level) => {
+                md.size = [26.0, 22.0, 18.0, 16.0, 15.0, 13.0][usize::from(*level).clamp(1, 6) - 1]
+            }
+            LineKind::Item { depth, marker } => {
+                md.depth = i32::from(*depth);
+                match marker.as_str() {
+                    // Not in every font.
+                    "☑" => md.icon = glyph_str("mdi:checkbox-marked-outline"),
+                    "☐" => md.icon = glyph_str("mdi:checkbox-blank-outline"),
+                    m => md.marker = m.into(),
+                }
+            }
+            LineKind::Quote => md.quote = true,
+            LineKind::Code => md.size = 13.0,
+            LineKind::Rule => md.rule = true,
+        }
+        RowData {
             kind: 4,
-            name: l.text.as_str().into(),
-            state_text: l.url.as_deref().unwrap_or("").into(),
+            name: l.text().into(),
+            state_text: l.url().unwrap_or("").into(),
+            markdown: md,
             control: ControlKind::None,
             ..RowData::default()
-        })
-        .collect()
+        }
+    };
+    lines.iter().map(line).collect()
+}
+
+/// Spans for Slint, which reads them from markdown.
+fn styled(spans: &[markdown::Span], bold: bool) -> slint::StyledText {
+    let mut out = String::new();
+    for s in spans {
+        let mut marks = String::new();
+        for (on, mark) in [(s.bold || bold, "**"), (s.italic, "*"), (s.strike, "~~")] {
+            if on {
+                marks += mark;
+            }
+        }
+        // Marks count only next to a word: the spaces go outside.
+        let text = s.text.trim();
+        let start = s.text.len() - s.text.trim_start().len();
+        let end = if text.is_empty() {
+            start
+        } else {
+            start + text.len()
+        };
+        out += &s.text[..start];
+        if !text.is_empty() {
+            let escaped: String = text
+                .chars()
+                .flat_map(|c| {
+                    c.is_ascii_punctuation()
+                        .then_some('\\')
+                        .into_iter()
+                        .chain([c])
+                })
+                .collect();
+            let closing: String = marks.chars().rev().collect();
+            let inner = format!("{marks}{escaped}{closing}");
+            out += &match &s.link {
+                Some(url) if !url.contains(['<', '>', '\n']) => format!("[{inner}](<{url}>)"),
+                _ => inner,
+            };
+        }
+        out += &s.text[end..];
+    }
+    slint::StyledText::from_markdown(&out).unwrap_or_else(|_| {
+        let plain: String = spans.iter().map(|s| s.text.as_str()).collect();
+        slint::StyledText::from_plain_text(&plain)
+    })
 }
 
 /// The rows of a rendered template: its text as markdown, or Home Assistant's
 /// error, so a broken template does not leave the card silently empty.
 pub fn template_rows(result: &Result<String, String>) -> Vec<RowData> {
     match result {
-        Ok(text) => markdown_rows(&hada_core::normalise::markdown_lines(text)),
-        Err(error) => markdown_rows(&[hada_core::model::MarkdownLine {
-            text: format!("Template error: {error}"),
-            url: None,
-        }]),
+        Ok(text) => markdown_rows(&markdown::parse(text)),
+        Err(error) => markdown_rows(&[markdown::Line::plain(&format!("Template error: {error}"))]),
     }
 }
 
@@ -957,6 +1031,7 @@ impl Builder<'_> {
             &hada_core::visibility::Context {
                 store: self.ctx.store,
                 screen_width: self.ctx.screen_width,
+                templates: self.ctx.templates,
             },
         )
     }
@@ -1524,8 +1599,13 @@ impl Builder<'_> {
                         });
                 }
             }
-            CardKind::Markdown { lines, template } => {
+            CardKind::Markdown {
+                lines,
+                template,
+                text_only,
+            } => {
                 leaf.kind = 6;
+                leaf.text_only = *text_only;
                 match template {
                     // Empty until Home Assistant has rendered it.
                     Some(t) => self
@@ -3047,6 +3127,7 @@ mod tests {
                 history: &HashMap::new(),
                 statistics: &HashMap::new(),
                 forecasts: &Default::default(),
+                templates: &Default::default(),
                 areas: &HashMap::new(),
                 favorites: &Default::default(),
             },

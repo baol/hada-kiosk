@@ -17,6 +17,7 @@ pub mod history;
 pub mod icons;
 pub mod lovelace;
 pub mod map;
+pub mod markdown;
 pub mod media;
 pub mod model;
 pub mod normalise;
