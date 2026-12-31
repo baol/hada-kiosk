@@ -842,7 +842,7 @@ fn place_cells<'a>(
 }
 
 impl Builder<'_> {
-    /// Whether a card or section with these visibility conditions is shown now.
+    /// Whether a badge, card or section with these visibility conditions is shown now.
     fn shown(&self, conditions: &[hada_core::visibility::Condition]) -> bool {
         hada_core::visibility::all_met(
             conditions,
@@ -857,7 +857,12 @@ impl Builder<'_> {
         let badges_model: Rc<VecModel<RowData>> = Rc::new(VecModel::from(Vec::<RowData>::new()));
         // The badges' tap actions go through a card context like button rows do.
         let badge_card = self.new_card(None);
-        for b in &v.badges {
+        let badges: Vec<&Badge> = v
+            .badges
+            .iter()
+            .filter(|b| self.shown(&b.visibility))
+            .collect();
+        for b in badges {
             let spec = RowSpec {
                 entity: b.entity.clone(),
                 interactive: false,

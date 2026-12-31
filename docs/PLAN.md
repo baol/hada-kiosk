@@ -86,12 +86,6 @@ whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well,
   with tests in `normalise.rs`.
 
-### P1.7 `visibility` of badges — todo
-Cards and sections follow their `visibility` conditions; badges do not read
-them, so a badge meant for one state always shows.
-- Done when: a view's badges appear and disappear with their conditions, as
-  cards do, with tests.
-
 ### P1.8 `color` of tiles and badges — todo
 Not read: an active tile is always amber, an inactive one or a sensor grey, a
 cover's slider purple. HA colours the icon, its circle and the sliders and

@@ -2209,6 +2209,38 @@ views:
     }
 
     #[test]
+    fn badges_follow_their_visibility() {
+        let f = fixture(
+            r#"
+views:
+  - badges:
+      - entity: input_boolean.x
+      - entity: person.kim
+        visibility: [{ condition: state, entity: person.kim, state_not: [unknown, unavailable] }]
+      - entity: sensor.ink
+        visibility: [{ condition: numeric_state, entity: sensor.level, below: 15 }]
+"#,
+        );
+        let badges = || -> Vec<String> {
+            let view = f.ui.get_views().row_data(0).unwrap();
+            view.badges.iter().map(|b| b.entity_id.into()).collect()
+        };
+        f.set_state("person.kim", "unknown", json!({}));
+        f.set_state("sensor.ink", "black", json!({}));
+        f.set_state("sensor.level", "30", json!({}));
+        assert_eq!(badges(), ["input_boolean.x"]);
+        f.set_state("person.kim", "home", json!({}));
+        assert_eq!(badges(), ["input_boolean.x", "person.kim"]);
+        f.set_state("sensor.level", "14", json!({}));
+        assert_eq!(badges(), ["input_boolean.x", "person.kim", "sensor.ink"]);
+        f.set_state("person.kim", "unavailable", json!({}));
+        assert_eq!(badges(), ["input_boolean.x", "sensor.ink"]);
+        // Home Assistant only sends the entities asked for.
+        let ids = f.app.borrow().dashboard.as_ref().unwrap().entity_ids();
+        assert!(ids.contains("sensor.level"), "{ids:?}");
+    }
+
+    #[test]
     fn a_tap_on_the_status_chip_refreshes_the_dashboard_when_connected() {
         let mut f = fixture(PANEL);
         refresh_on_status_tap(&f.ui);
