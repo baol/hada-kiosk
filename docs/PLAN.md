@@ -87,7 +87,7 @@ whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well,
   with tests in `normalise.rs`.
 
-### P1.5 `confirmation` on actions — todo
+### P1.5 `confirmation` on actions — doing (`confirm-actions`)
 An action's `confirmation` (`text`, `exemptions`) is not read, so the action
 runs at once. Ask first, made for a kiosk: a modal over the whole panel with
 a clear title (the `text`, or "Run <action> on <name>?") and only two big
@@ -97,6 +97,40 @@ the buttons is No. `exemptions` need the logged-in user (P2.2); until then
 every user is asked.
 - Done when: an action with `confirmation: true` asks first and runs only on
   Yes, in a `--screenshot` test of the modal and in the app.
+
+### P1.6 `tap_action` of tiles and glance items — todo
+A tile's `tap_action` is not read: its header toggles by `icon_tap_action` (or
+by default, for an entity that can be toggled), and a tile of a script or with
+`perform-action` does nothing. Glance items toggle whatever their `tap_action`
+says, also when it is `none` or asks for a confirmation.
+- A tap on a tile runs its `tap_action`, a tap on its icon the
+  `icon_tap_action`, with HA's defaults; more-info does nothing.
+- Done when: a script tile with `perform-action` runs, one with a
+  `confirmation` asks first, and a glance item follows its `tap_action`, with
+  tests.
+
+### P1.7 `visibility` of badges — todo
+Cards and sections follow their `visibility` conditions; badges do not read
+them, so a badge meant for one state always shows.
+- Done when: a view's badges appear and disappear with their conditions, as
+  cards do, with tests.
+
+### P1.8 `color` of tiles and badges — todo
+Not read: an active tile is always amber, an inactive one or a sensor grey, a
+cover's slider purple. HA colours the icon, its circle and the sliders and
+buttons of the features with it, by name (`teal`) or as `#rrggbb`.
+- Done when: tiles, their features and badges take their `color`, else HA's
+  colour for the entity's domain and state, in a `--screenshot`.
+
+### P1.9 Cover buttons wider than their tile — todo
+The three buttons of `cover-open-close` do not shrink in a tile of 6 columns:
+the last one runs past the tile's edge.
+- Done when: they share the tile's width in a `--screenshot` with two such
+  tiles side by side.
+
+### P1.10 Icons and names of heading badges — todo
+A heading's entity badges read only `entity`: their `icon`, `name`, `color`,
+`show_icon`, `show_state` and `visibility` are ignored.
 
 ## P2: less common cards and options
 
@@ -160,6 +194,18 @@ it. A relative `url_path` is joined to the Home Assistant address.
 
 ### P3.4 `assist` actions — todo
 No voice yet: keep it a no-op that logs.
+
+### P3.5 Pictures in badges — todo
+`show_entity_picture` of a badge (a person's photo) is not read: the badge
+shows the icon.
+
+### P3.6 Weather card as in HA — todo
+HA draws coloured condition icons, today's high and low under the temperature
+and decimals in the forecast; hada draws outline icons, wind and whole degrees.
+
+### P3.7 Unavailable entities — todo
+HA marks a tile of an unavailable entity with an orange exclamation mark; hada
+only dims it.
 
 ## Out of scope
 
