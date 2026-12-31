@@ -309,6 +309,67 @@ component FeatureRow {
             IconButton { compact: true; min-width: 22px; horizontal-stretch: 1; glyph: "\u{F04DB}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.stop, 0, root.card-id); } }
             IconButton { compact: true; min-width: 22px; horizontal-stretch: 1; glyph: "\u{F0045}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.close, 0, root.card-id); } }
         }
+        // The state's history as a line, and the area under it (graph.rs).
+        if root.feature.kind == ControlKind.trend-graph: trend := Rectangle {
+            height: 42px;
+            horizontal-stretch: 1;
+            clip: true;
+            function report() {
+                if self.width > 0 && abs(self.width / 1px - root.feature.graph-width) >= 1 {
+                    Actions.graph-width(root.card-id, self.width / 1px);
+                }
+            }
+            changed width => { self.report(); }
+            init => { self.report(); }
+            if root.feature.line != "": Path {
+                width: 100%;
+                height: 100%;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: max(1, root.feature.graph-width);
+                viewbox-height: 42;
+                fill: root.feature.tint.with-alpha(0.1);
+                commands: root.feature.area;
+            }
+            if root.feature.line != "": Path {
+                // Slint fits a line in its box with the stroke: 1 px more on
+                // each side keeps it on the area's scale.
+                x: -1px;
+                y: -1px;
+                width: parent.width + 2px;
+                height: parent.height + 2px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: max(1, root.feature.graph-width);
+                viewbox-height: 42;
+                stroke: root.feature.tint.with-alpha(0.8);
+                stroke-width: 2px;
+                commands: root.feature.line;
+            }
+        }
+        if root.feature.kind == ControlKind.bar-gauge: Rectangle {
+            height: 42px;
+            horizontal-stretch: 1;
+            Rectangle {
+                border-radius: 12px;
+                background: root.feature.tint.with-alpha(0.2);
+            }
+            // The software renderer clips to plain rectangles, so the bar follows
+            // the round corners itself: lower at a start narrower than them.
+            bar := Rectangle {
+                property <length> r: 12px;
+                property <length> short: max(0px, self.r - self.width);
+                property <length> cut: self.r - sqrt(max(0, (self.r * self.r - self.short * self.short) / 1px / 1px)) * 1px;
+                x: 0;
+                width: parent.width * root.feature.value;
+                height: parent.height - (self.short > 0 ? 2 * self.cut : 0px);
+                border-top-left-radius: min(self.r, self.width);
+                border-bottom-left-radius: self.border-top-left-radius;
+                border-top-right-radius: max(0px, self.r - (parent.width - self.width));
+                border-bottom-right-radius: self.border-top-right-radius;
+                background: root.feature.tint;
+            }
+        }
         // Asks first (see app.rs).
         if root.feature.kind == ControlKind.open-door: IconButton {
             label: Words.open-door;

@@ -322,6 +322,178 @@ pub fn line_path(
     out.trim_end().to_string()
 }
 
+/// The line of a tile's `trend-graph`, and the area under it: SVG paths in a
+/// box `size` (width, height). As in HA: a smooth line through the lowest and
+/// highest value (or the `mean`) of about `max_points` stretches of the time
+/// from `start` to `now`, with a value that stayed the same for long held
+/// instead of curving to the next one. `None` without a number.
+pub fn trend(
+    points: &[(f64, f64)],
+    start: f64,
+    now: f64,
+    max_points: f64,
+    mean: bool,
+    size: (f64, f64),
+) -> Option<(String, String)> {
+    // The value in force at the start counts from there.
+    let first = points.iter().rposition(|p| p.0 <= start).unwrap_or(0);
+    // Each with whether the value is unknown (unavailable) after it.
+    let mut known: Vec<(f64, f64, bool)> = Vec::new();
+    for &(t, v) in &points[first..] {
+        if v.is_finite() {
+            known.push((t.clamp(start, now), v, false));
+        } else if let Some(k) = known.last_mut() {
+            k.2 = true;
+        }
+    }
+    if known.is_empty() || now <= start {
+        return None;
+    }
+    let line = sample(&known, start, now, max_points.floor().max(1.0), mean);
+    Some(smooth_path(&line, start, now, size))
+}
+
+/// The points [`trend`] goes through.
+fn sample(
+    known: &[(f64, f64, bool)],
+    start: f64,
+    now: f64,
+    max_points: f64,
+    mean: bool,
+) -> Vec<(f64, f64)> {
+    let frame = ((now - start) / max_points).max(f64::MIN_POSITIVE);
+    let width = now - known[0].0;
+    let until = |i: usize| known.get(i + 1).map_or(now, |n| n.0);
+    // Quiet after this one: much longer than the other readings are apart, and
+    // a good part of the graph.
+    let quiet = |i: usize| {
+        let gap = until(i) - known[i].0;
+        let others = known.len().saturating_sub(1) as f64;
+        let mut apart = (width - gap) / others;
+        if apart.is_nan() || apart <= 0.0 {
+            apart = gap / 10.0;
+        }
+        known.len() > 1
+            && !known[i].2
+            && gap > 3.0 * apart
+            && ((i == 0 && known[0].0 <= start) || (gap > 0.1 * width && gap > frame))
+    };
+    let held: Vec<bool> = (0..known.len()).map(quiet).collect();
+    let held_width: f64 = (0..known.len())
+        .filter(|i| held[*i])
+        .map(|i| until(i) - known[i].0)
+        .sum();
+    let apart = (width - held_width) / (max_points.min(known.len() as f64) - 1.0).max(1.0);
+
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut bucket: Vec<(f64, f64)> = Vec::new();
+    let mut key = f64::NAN;
+    let push = |out: &mut Vec<(f64, f64)>, p: (f64, f64)| {
+        if out.last() != Some(&p) {
+            out.push(p);
+        }
+    };
+    let flush = |bucket: &mut Vec<(f64, f64)>, out: &mut Vec<(f64, f64)>| {
+        if bucket.is_empty() {
+            return;
+        }
+        if mean {
+            let n = bucket.len() as f64;
+            let sum = bucket
+                .iter()
+                .fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
+            push(out, (sum.0 / n, sum.1 / n));
+        } else {
+            let by_value = |a: &&(f64, f64), b: &&(f64, f64)| a.1.total_cmp(&b.1);
+            let lo = *bucket.iter().min_by(by_value).unwrap_or(&bucket[0]);
+            let hi = *bucket.iter().max_by(by_value).unwrap_or(&bucket[0]);
+            let (a, b) = if lo.0 <= hi.0 { (lo, hi) } else { (hi, lo) };
+            push(out, a);
+            push(out, b);
+        }
+        bucket.clear();
+    };
+    for (i, &(t, v, _)) in known.iter().enumerate() {
+        let k = ((t - start) / frame).floor();
+        if k != key {
+            flush(&mut bucket, &mut out);
+            key = k;
+        }
+        // The first one after a held value is where the line leaves it.
+        if i > 0 && held[i - 1] && !mean {
+            push(&mut out, (t, v));
+        }
+        bucket.push((t, v));
+        if held[i] {
+            flush(&mut bucket, &mut out);
+            let gap = until(i) - t;
+            let step = if apart > 0.0 { apart } else { gap / 10.0 }.min(gap / 4.0);
+            push(&mut out, (t, v));
+            for at in [t + step, until(i) - 2.0 * step, until(i) - step] {
+                out.push((at, v));
+            }
+            key = f64::NAN;
+        }
+    }
+    flush(&mut bucket, &mut out);
+    if let Some(&(t, v)) = out.last().filter(|p| p.0 < now) {
+        debug_assert!(t.is_finite());
+        out.push((now, v));
+    }
+    out
+}
+
+/// A curve through the middles between points, and the area from it to zero (or
+/// to the edge of the box, when all values are on one side of it).
+fn smooth_path(
+    points: &[(f64, f64)],
+    start: f64,
+    now: f64,
+    (width, height): (f64, f64),
+) -> (String, String) {
+    use std::fmt::Write;
+    let (lo, hi) = points
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p.1), hi.max(p.1))
+        });
+    let range = if hi > lo { hi - lo } else { lo.abs() * 0.1 };
+    let (mut lo, mut hi) = (lo - range * 0.1, hi + range * 0.1);
+    let mut zero = height;
+    if hi < 0.0 {
+        zero = 0.0;
+    } else if lo < 0.0 {
+        zero = hi / (hi - lo) * height;
+    } else {
+        lo = lo.max(0.0);
+    }
+    if hi <= lo {
+        hi = lo + 1.0;
+    }
+    let at = |p: &(f64, f64)| {
+        (
+            (p.0 - start) / (now - start) * width,
+            height - (p.1 - lo) / (hi - lo) * height,
+        )
+    };
+    let first = at(&points[0]);
+    let mut out = format!("M{:.1} {:.1}", first.0, first.1);
+    let mut last = first;
+    for (i, p) in points.iter().enumerate().skip(1) {
+        let next = at(p);
+        let (mx, my) = ((last.0 + next.0) / 2.0, (last.1 + next.1) / 2.0);
+        // From the middle before a point to the one after it, bent by the point.
+        let _ = match i {
+            1 => write!(out, " L{mx:.1} {my:.1}"),
+            _ => write!(out, " Q{:.1} {:.1} {mx:.1} {my:.1}", last.0, last.1),
+        };
+        last = next;
+    }
+    let _ = write!(out, " L{:.1} {:.1}", last.0, last.1);
+    let area = format!("{out} L{:.1} {zero:.1} L{:.1} {zero:.1} Z", last.0, first.0);
+    (out, area)
+}
+
 /// Thin out a long history for a plot `plot_width` px wide: 2 points per 2 px
 /// (lines are 2 px thick), the lowest and highest value there, at the same time
 /// and the one nearer to the line so far first. Drawing takes as long as the line
@@ -601,5 +773,92 @@ mod tests {
         let r = reduce(&many, &x, 800.0);
         assert!(r.len() < 2000);
         assert!(r.iter().any(|p| p.1 == 99.0));
+    }
+
+    /// Points of a path "M x y L x y Q cx cy x y …".
+    fn numbers(path: &str) -> Vec<f64> {
+        let n = path.replace(['M', 'L', 'Q', 'Z'], " ");
+        n.split_whitespace().map(|n| n.parse().unwrap()).collect()
+    }
+
+    #[test]
+    fn trend_of_a_constant_value_is_a_line_to_now() {
+        // Changed before the window: the value it has at its start.
+        let (line, area) = trend(&[(-50.0, 21.0)], 0.0, 100.0, 20.0, false, (200.0, 40.0)).unwrap();
+        let n = numbers(&line);
+        assert_eq!((n[0], n[n.len() - 2]), (0.0, 200.0));
+        let y: Vec<f64> = n.iter().skip(1).step_by(2).copied().collect();
+        assert!(
+            y.iter().all(|v| *v == y[0] && *v > 0.0 && *v < 40.0),
+            "{line}"
+        );
+        assert!(
+            area.starts_with(&line) && area.ends_with("L200.0 40.0 L0.0 40.0 Z"),
+            "{area}"
+        );
+        assert_eq!(trend(&[], 0.0, 100.0, 20.0, false, (200.0, 40.0)), None);
+        let unknown = [(10.0, f64::NAN)];
+        assert_eq!(
+            trend(&unknown, 0.0, 100.0, 20.0, false, (200.0, 40.0)),
+            None
+        );
+    }
+
+    #[test]
+    fn trend_has_margins_and_a_zero_line() {
+        let ys = |points: &[(f64, f64)]| {
+            let (line, area) = trend(points, 0.0, 10.0, 50.0, false, (100.0, 120.0)).unwrap();
+            let n = numbers(&line);
+            let base = numbers(&area)[n.len() + 1];
+            let y = n.into_iter().skip(1).step_by(2);
+            (
+                y.clone().fold(f64::MAX, f64::min),
+                y.fold(0.0, f64::max),
+                base,
+            )
+        };
+        let up: Vec<(f64, f64)> = (0..=10)
+            .map(|t| (t as f64, 100.0 + 10.0 * t as f64))
+            .collect();
+        assert_eq!(
+            ys(&up),
+            (10.0, 110.0, 120.0),
+            "a tenth of the range above and below"
+        );
+        let through_zero: Vec<(f64, f64)> = (0..=10).map(|t| (t as f64, t as f64 - 5.0)).collect();
+        assert_eq!(ys(&through_zero), (10.0, 110.0, 60.0), "filled to zero");
+    }
+
+    #[test]
+    fn trend_holds_a_value_that_did_not_change() {
+        // Busy, then nothing for half of the time, then a jump.
+        let mut p: Vec<(f64, f64)> = (0..=40).map(|t| (t as f64, (t % 2) as f64)).collect();
+        p.push((90.0, 10.0));
+        p.push((95.0, 10.0));
+        let y_at = |p: &[(f64, f64)], x: f64| {
+            let (line, _) = trend(p, 0.0, 100.0, 100.0, false, (100.0, 120.0)).unwrap();
+            let n = numbers(&line);
+            let near = |a: &&[f64], b: &&[f64]| (a[0] - x).abs().total_cmp(&(b[0] - x).abs());
+            n.chunks(2).min_by(near).unwrap()[1]
+        };
+        assert_eq!(y_at(&p, 80.0), y_at(&p, 45.0), "still the old value");
+        // Unavailable in between: not held, the line goes across.
+        p.insert(41, (41.0, f64::NAN));
+        assert!(y_at(&p, 80.0) < y_at(&p, 45.0));
+    }
+
+    #[test]
+    fn trend_is_thinned_out() {
+        let noisy: Vec<(f64, f64)> = (0..20_000).map(|t| (t as f64, (t % 7) as f64)).collect();
+        let points = |mean| {
+            let (line, _) = trend(&noisy, 0.0, 20_000.0, 24.0, mean, (200.0, 40.0)).unwrap();
+            line.matches('Q').count()
+        };
+        assert!(
+            (40..=52).contains(&points(false)),
+            "lowest and highest: {}",
+            points(false)
+        );
+        assert!((20..=27).contains(&points(true)), "means: {}", points(true));
     }
 }

@@ -26,6 +26,12 @@ const DEEP_ORANGE: Rgb = [0xff, 0x6f, 0x22];
 const LIGHT_GREY: Rgb = [0xbd, 0xbd, 0xbd];
 const GREY: Rgb = [0x9e, 0x9e, 0x9e];
 const BLUE_GREY: Rgb = [0x60, 0x7d, 0x8b];
+/// HA's success, warning and error colours, as a gauge's `severity` names them.
+pub const SEVERITY: [(&str, Rgb); 3] = [
+    ("green", [0x43, 0xa0, 0x47]),
+    ("yellow", [0xff, 0xa6, 0x00]),
+    ("red", [0xdb, 0x44, 0x37]),
+];
 const PRIMARY: Rgb = [0x00, 0x9a, 0xc7];
 /// `--state-icon-color`: an active entity whose domain has no colours (a sensor).
 const ICON: Rgb = [0x44, 0x73, 0x9e];
@@ -283,6 +289,11 @@ pub fn feature(f: &Feature, id: &str, st: Option<&EntityState>, color: Option<Rg
                 _ => None,
             })
             .unwrap_or(UNAVAILABLE),
+        Feature::BarGauge { levels, .. } => {
+            let value = st.and_then(|s| s.state.trim().parse::<f64>().ok());
+            let level = value.and_then(|v| levels.iter().rev().find(|(from, _)| v >= *from));
+            level.map_or_else(|| tile(id, st, color), |(_, c)| *c)
+        }
         Feature::CoverFavorites { .. } => color
             .or_else(by_state)
             .unwrap_or_else(|| tile(id, st, color)),

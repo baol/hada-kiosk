@@ -2,7 +2,7 @@
 //! live states) or long-term statistics, drawn with `hada_core::chart`.
 
 use crate::build_ui::{display_name, CardSlot};
-use crate::{GraphLine, GraphPlot, GraphSegment, GraphTick, GraphTimeline, LeafCard};
+use crate::{FeatureData, GraphLine, GraphPlot, GraphSegment, GraphTick, GraphTimeline, LeafCard};
 use hada_core::chart::{self, Axis, Tone};
 use hada_core::domain;
 use hada_core::history::{StatPoint, StateHistory};
@@ -10,15 +10,18 @@ use hada_core::model::EntityRef;
 use hada_core::state::{EntityState, StateStore};
 use hada_core::timefmt::{self, Locale};
 use hada_core::translations::Translations;
-use slint::{Color, ModelRc, SharedString, VecModel};
+use slint::{Color, Model, ModelRc, SharedString, VecModel};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Height of a plot (logical px), as in `GraphCard`.
 pub const PLOT_HEIGHT: f32 = 120.0;
 /// Height of a sensor card's small graph, as in `SensorCard`.
 pub const SPARK_HEIGHT: f32 = 40.0;
+/// Height of a tile's `trend-graph`, as in `FeatureRow`.
+pub const TREND_HEIGHT: f32 = 42.0;
 /// Horizontal padding of a card (both sides).
 const CARD_PADDING: f32 = 24.0;
 
@@ -42,6 +45,14 @@ pub enum GraphSpec {
     },
     /// A sensor card's `graph: line`: one entity, compact, no timelines.
     Sensor { entity: EntityRef, hours: u32 },
+    /// A tile's `trend-graph` feature: a line in that row of `features`.
+    Trend {
+        entity: EntityRef,
+        hours: u32,
+        detail: bool,
+        features: Rc<VecModel<FeatureData>>,
+        index: usize,
+    },
 }
 
 impl GraphSpec {
@@ -50,7 +61,9 @@ impl GraphSpec {
             GraphSpec::History { entities, .. } | GraphSpec::Statistics { entities, .. } => {
                 entities
             }
-            GraphSpec::Sensor { entity, .. } => std::slice::from_ref(entity),
+            GraphSpec::Sensor { entity, .. } | GraphSpec::Trend { entity, .. } => {
+                std::slice::from_ref(entity)
+            }
         }
     }
 }
@@ -124,8 +137,55 @@ fn is_missing(s: &str) -> bool {
     matches!(s, "unavailable" | "unknown" | "")
 }
 
+/// Redraw a tile's `trend-graph`.
+fn fill_trend(g: &GraphRef, src: &Sources<'_>) {
+    let GraphSpec::Trend {
+        entity,
+        hours,
+        detail,
+        features,
+        index,
+    } = &g.spec
+    else {
+        return;
+    };
+    let Some(mut f) = features.row_data(*index) else {
+        return;
+    };
+    let start = src.now - f64::from(*hours) * 3600.0;
+    let width = g
+        .plot_width
+        .unwrap_or(g.width - CARD_PADDING)
+        .max(20.0)
+        .round();
+    let number = |s: &str| s.trim().parse().unwrap_or(f64::NAN);
+    let points: Vec<(f64, f64)> = match src.history.get(&entity.entity_id) {
+        Some(h) => h.iter().map(|(t, s)| (*t, number(s))).collect(),
+        // Until the history arrives: the current state, as if it had not changed.
+        None => {
+            let st = src.store.get(&entity.entity_id);
+            st.map(|s| (start, number(&s.state))).into_iter().collect()
+        }
+    };
+    let by_width = if *detail { f64::from(width) / 5.0 } else { 0.0 };
+    let max_points = by_width.max(10.0).max(f64::from(*hours));
+    let size = (f64::from(width), f64::from(TREND_HEIGHT));
+    let (line, area) =
+        chart::trend(&points, start, src.now, max_points, !detail, size).unwrap_or_default();
+    if f.line == line.as_str() && f.graph_width == width {
+        return;
+    }
+    f.line = line.into();
+    f.area = area.into();
+    f.graph_width = width;
+    features.set_row_data(*index, f);
+}
+
 /// Rewrite a graph card's plots, timelines and axes.
 pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
+    if matches!(g.spec, GraphSpec::Trend { .. }) {
+        return fill_trend(g, src);
+    }
     let now = src.now;
     let compact = matches!(g.spec, GraphSpec::Sensor { .. });
     let (start, history) = match &g.spec {
@@ -133,6 +193,7 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
             (now - f64::from(*hours) * 3600.0, true)
         }
         GraphSpec::Statistics { days, .. } => (now - f64::from(*days) * 86_400.0, false),
+        GraphSpec::Trend { .. } => return,
     };
     let mut numeric: Vec<Numeric> = Vec::new();
     let mut timelines: Vec<GraphTimeline> = Vec::new();
@@ -186,6 +247,7 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
                     });
                 }
             }
+            GraphSpec::Trend { .. } => {}
             GraphSpec::Statistics {
                 days, period, stat, ..
             } => {
