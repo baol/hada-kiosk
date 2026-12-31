@@ -3,6 +3,7 @@
 use crate::domain;
 use crate::lovelace::*;
 use crate::model::*;
+use crate::state_color;
 use crate::visibility;
 
 /// Section grids in Home Assistant are 12 columns wide.
@@ -65,6 +66,7 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
             show_name: false,
             show_state: true,
             show_icon: true,
+            color: None,
             tap: entity_tap(id, None),
             visibility: Vec::new(),
         }),
@@ -79,6 +81,7 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
                 show_name: o.show_name.unwrap_or(false),
                 show_state: o.show_state.unwrap_or(true),
                 show_icon: o.show_icon.unwrap_or(true),
+                color: o.color.as_deref().and_then(state_color::parse),
                 tap: entity_tap(id, o.tap_action.as_ref()),
                 visibility: visibility::parse_list(o.visibility.as_ref(), None),
             })
@@ -261,6 +264,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     vertical,
                     tap,
                     icon_tap,
+                    color: c.color.as_deref().and_then(state_color::parse),
                     state_content: state_content(c.extra.get("state_content")),
                 },
                 grid,
@@ -418,6 +422,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     vertical: true,
                     tap: (c.card_type == "light").then_some(ActionSpec::Toggle),
                     icon_tap: (c.card_type == "light").then_some(ActionSpec::Toggle),
+                    color: None,
                     state_content: Vec::new(),
                 },
                 grid,

@@ -20,6 +20,7 @@ pub mod media;
 pub mod model;
 pub mod normalise;
 pub mod state;
+pub mod state_color;
 pub mod timefmt;
 pub mod translations;
 pub mod visibility;

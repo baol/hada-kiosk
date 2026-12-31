@@ -1116,6 +1116,7 @@ impl App {
                     index,
                     entity,
                     feature,
+                    color,
                 } => {
                     build_ui::update_row(model, *index, |f| {
                         build_ui::fill_feature(
@@ -1127,6 +1128,7 @@ impl App {
                             self.translations.as_ref(),
                         );
                         build_ui::fill_favorites(f, entity, st, &self.favorites);
+                        build_ui::fill_tint(f, entity, feature, st, *color);
                     });
                 }
                 RowRef::Header { card_id } => {
@@ -2238,6 +2240,63 @@ views:
         // Home Assistant only sends the entities asked for.
         let ids = f.app.borrow().dashboard.as_ref().unwrap().entity_ids();
         assert!(ids.contains("sensor.level"), "{ids:?}");
+    }
+
+    #[test]
+    fn tiles_features_and_badges_take_their_color() {
+        let f = fixture(
+            r##"
+views:
+  - badges:
+      - { entity: input_boolean.x, color: "#010203" }
+      - sensor.t
+    cards:
+      - type: tile
+        entity: input_boolean.x
+        color: teal
+        features: [{ type: toggle }]
+      - type: tile
+        entity: cover.y
+        features: [{ type: cover-position }]
+      - type: tile
+        entity: light.z
+"##,
+        );
+        let hex = |c: slint::Color| format!("{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue());
+        let badges = || -> Vec<String> {
+            let view = f.ui.get_views().row_data(0).unwrap();
+            view.badges.iter().map(|b| hex(b.tint)).collect()
+        };
+        // The icon, then the features.
+        let tile = |entity: &str| -> Vec<String> {
+            let view = f.ui.get_views().row_data(0).unwrap();
+            let cards = view.rows.iter().flat_map(|r| {
+                let columns: Vec<_> = r.sections.iter().collect();
+                columns.into_iter().flat_map(|c| {
+                    let rows: Vec<_> = c.rows.iter().collect();
+                    rows.into_iter()
+                        .flat_map(|r| r.cards.iter().collect::<Vec<_>>())
+                })
+            });
+            let leaf = cards
+                .map(|c| c.leaf)
+                .find(|l| l.rows.row_data(0).is_some_and(|r| r.entity_id == entity))
+                .unwrap();
+            let icon = leaf.rows.row_data(0).unwrap().tint;
+            let features = leaf.features.iter().map(|f| f.tint);
+            std::iter::once(icon).chain(features).map(hex).collect()
+        };
+        f.set_state("sensor.t", "21", json!({}));
+        f.set_state("cover.y", "closed", json!({ "current_position": 0 }));
+        assert_eq!(badges(), ["9e9e9e", "009ac7"]);
+        assert_eq!(tile("input_boolean.x"), ["9e9e9e", "9e9e9e"]);
+        assert_eq!(tile("cover.y"), ["9e9e9e", "2196f3"]);
+        f.set_state("input_boolean.x", "on", json!({}));
+        f.set_state("light.z", "on", json!({ "rgb_color": [255, 0, 0] }));
+        assert_eq!(badges(), ["010203", "009ac7"]);
+        assert_eq!(tile("input_boolean.x"), ["009688", "009688"]);
+        assert_eq!(tile("light.z"), ["ff0000"]);
+        assert!(hada_core::state::KEPT_ATTRIBUTES.contains(&"rgb_color"));
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "min_color_temp_kelvin",
     "max_color_temp_kelvin",
     "hs_color",
+    "rgb_color",
     "effect",
     "effect_list",
     "current_position",
