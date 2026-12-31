@@ -122,6 +122,10 @@ impl IconResolver {
     /// The icon of a mode: a state icon for a select or hvac mode, an
     /// attribute icon for the other climate lists.
     pub fn mode_icon(&self, domain: &str, list: crate::model::ModeList, mode: &str) -> String {
+        // The feature's own icons, not those of the entity in that state.
+        if list == crate::model::ModeList::Alarm {
+            return builtin_mode_icon(list, mode).to_string();
+        }
         let entry = self
             .resources
             .resources
@@ -155,6 +159,14 @@ fn builtin_mode_icon(list: crate::model::ModeList, mode: &str) -> &'static str {
         (crate::model::ModeList::Hvac, "fan_only") => "mdi:fan",
         (crate::model::ModeList::FanDirection, "forward") => "mdi:rotate-right",
         (crate::model::ModeList::FanDirection, "reverse") => "mdi:rotate-left",
+        (crate::model::ModeList::Alarm, "disarmed") => "mdi:shield-off",
+        (crate::model::ModeList::Alarm, "armed_home") => "mdi:home",
+        (crate::model::ModeList::Alarm, "armed_away") => "mdi:lock",
+        (crate::model::ModeList::Alarm, "armed_night") => "mdi:moon-waning-crescent",
+        (crate::model::ModeList::Alarm, "armed_vacation") => "mdi:airplane",
+        (crate::model::ModeList::Alarm, "armed_custom_bypass") => "mdi:shield",
+        (crate::model::ModeList::LockCommand, "lock") => "mdi:lock",
+        (crate::model::ModeList::LockCommand, "unlock") => "mdi:lock-open-variant",
         (crate::model::ModeList::FanOscillate, "yes") => "mdi:arrow-oscillating",
         (crate::model::ModeList::FanOscillate, "no") => "mdi:arrow-oscillating-off",
         _ => "mdi:circle-medium",

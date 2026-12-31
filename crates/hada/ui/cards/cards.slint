@@ -16,6 +16,11 @@ export global Picker {
 }
 
 // The question before an action with a `confirmation` (filled by Rust, drawn by AppWindow).
+// Words of the interface in the language chosen at the start.
+export global Words {
+    in-out property <string> open-door: "Open door";
+}
+
 export global Question {
     in-out property <bool> open;
     in-out property <string> text;
@@ -304,6 +309,12 @@ component FeatureRow {
             IconButton { compact: true; min-width: 22px; horizontal-stretch: 1; glyph: "\u{F04DB}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.stop, 0, root.card-id); } }
             IconButton { compact: true; min-width: 22px; horizontal-stretch: 1; glyph: "\u{F0045}"; enabled: root.feature.available; clicked => { Actions.action(root.feature.entity-id, ActionKind.close, 0, root.card-id); } }
         }
+        // Asks first (see app.rs).
+        if root.feature.kind == ControlKind.open-door: IconButton {
+            label: Words.open-door;
+            enabled: root.feature.available;
+            clicked => { Actions.action(root.feature.entity-id, ActionKind.open-door, 0, root.card-id); }
+        }
         if root.feature.kind == ControlKind.press: IconButton {
             label: root.feature.label == "" ? "Press" : root.feature.label;
             enabled: root.feature.available;
@@ -448,13 +459,13 @@ component FeatureRow {
                 // fan-speed: a numbered speed shows its number.
                 label: b.glyph == "" ? b.label : "";
                 compact: true;
-                // Five or six modes fit a narrow tile.
-                min-width: 32px;
+                // Six modes fit a tile of 6 columns.
+                min-width: 22px;
                 horizontal-stretch: 1;
                 accent: b.selected;
                 selected: b.selected;
                 tint: root.feature.tint;
-                enabled: root.feature.available;
+                enabled: root.feature.available && !b.disabled;
                 clicked => {
                     if (root.feature.slider-kind == SliderKind.fan-percentage) {
                         // fan-speed: `value` is the speed's percentage.

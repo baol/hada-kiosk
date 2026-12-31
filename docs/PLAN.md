@@ -23,7 +23,8 @@ them.
 ### P1.1 Missing tile features — partial
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed (buttons or slider, `style:`), presets, direction and
-oscillation, favourite cover positions and tilts, numeric input, target temperature, update actions,
+oscillation, favourite cover positions and tilts, alarm modes, lock commands and opening
+a door, numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
 swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
 modes to show), target humidity, light colour temperature, light colour
@@ -36,14 +37,13 @@ reuse `ModeList` and the option list; a new list of modes (water heater,
 humidifier) is another `ModeList`. Colour sliders use
 `GradientSlider`. Missing, in groups; each group is one PR, the first group
 first:
-1. Security: `alarm-modes`, `lock-commands`, `lock-open-door`
-2. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
+1. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
    `lawn-mower-commands`
-3. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
+2. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
    `valve-position-favorite`, `water-heater-operation-modes`,
    `humidifier-toggle`, `humidifier-modes`
-4. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
-5. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+3. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
+4. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
 
 ### P1.2 Markdown formatting — todo
@@ -135,6 +135,12 @@ A heading's entity badges ignore their `tap_action`, and its badges of
 `type: button` are not shown.
 - Done when: a badge runs its `tap_action` (none by default) and a button shows
   its icon, text and colour and runs its action, with tests.
+
+### P2.8 Codes for locks and alarms — question for the maintainer
+A lock or alarm that needs a code works only if it has a default code in Home
+Assistant; otherwise its buttons are dimmed. HA asks for the code in a dialog.
+- To decide: a keypad over the dashboard would be a fourth popup. The keypad of
+  the `alarm-panel` card (P2.1) needs none, but covers alarms only.
 
 ## P3: looks, custom cards and the rest
 

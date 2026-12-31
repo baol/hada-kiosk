@@ -4,9 +4,10 @@
 
 use crate::color::{hs_to_rgb, kelvin_to_rgb};
 use crate::domain;
+use crate::model::ModeList;
 use crate::state::EntityState;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One favourite: what `light.turn_on` gets, in one of HA's colour forms.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,14 +32,30 @@ pub struct CoverPositions {
     pub tilt: Option<Vec<u8>>,
 }
 
-/// The favourites in the entity registry.
+/// What the entity registry holds for the tiles' features.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Favorites {
+pub struct EntityOptions {
     pub colors: FavoriteColors,
     pub covers: HashMap<String, CoverPositions>,
+    /// Locks and alarms with a default code (the code itself is not kept):
+    /// Home Assistant adds it to a call without one.
+    pub with_code: HashSet<String>,
 }
 
-impl Favorites {
+impl EntityOptions {
+    /// Whether a button of an alarm or lock does nothing now: the command does
+    /// not apply, or it needs a code, which hada cannot ask for.
+    pub fn mode_disabled(
+        &self,
+        entity_id: &str,
+        st: &EntityState,
+        list: ModeList,
+        mode: &str,
+    ) -> bool {
+        (list == ModeList::LockCommand && !domain::lock_can(st, mode))
+            || (domain::needs_code(st, list, mode) && !self.with_code.contains(entity_id))
+    }
+
     /// The favourite positions a cover offers, of its tilt or of itself. As in
     /// HA, the defaults also without a registry entry.
     pub fn positions_for(&self, entity_id: &str, tilt: bool) -> Vec<u8> {
@@ -195,9 +212,9 @@ pub fn colors_for(
 
 /// The result of `config/entity_registry/get_entries`: entity id → entry
 /// (`null` for an entity without one).
-pub fn from_registry_entries(v: &Value) -> Favorites {
+pub fn from_registry_entries(v: &Value) -> EntityOptions {
     let Some(entries) = v.as_object() else {
-        return Favorites::default();
+        return EntityOptions::default();
     };
     let covers = entries
         .iter()
@@ -222,7 +239,20 @@ pub fn from_registry_entries(v: &Value) -> Favorites {
             (id.clone(), list)
         })
         .collect();
-    Favorites { colors, covers }
+    let with_code = entries
+        .iter()
+        .filter(|(id, e)| {
+            let code = format!("/options/{}/default_code", domain::domain_of(id));
+            let code = e.pointer(&code).and_then(Value::as_str);
+            code.is_some_and(|c| !c.is_empty())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    EntityOptions {
+        colors,
+        covers,
+        with_code,
+    }
 }
 
 #[cfg(test)]

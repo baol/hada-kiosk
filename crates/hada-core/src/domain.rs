@@ -338,6 +338,7 @@ pub enum Control {
     ColorFavorites,
     /// A cover's favourite positions (crate::favorites).
     PositionButtons,
+    OpenDoor,
     /// A media player's playback buttons (`crate::media::playback_buttons`).
     Playback,
     /// − volume + (`step`), and mute.
@@ -415,6 +416,7 @@ impl ModeList {
         match self {
             ModeList::FanDirection => Some(&["forward", "reverse"]),
             ModeList::FanOscillate => Some(&["no", "yes"]),
+            ModeList::LockCommand => Some(&["lock", "unlock"]),
             _ => None,
         }
     }
@@ -428,6 +430,7 @@ impl ModeList {
             // Fixed (see `fixed_options`).
             ModeList::FanDirection => "direction",
             ModeList::FanOscillate => "oscillating",
+            ModeList::Alarm | ModeList::LockCommand => "",
             ModeList::Fan => "fan_modes",
             ModeList::Swing => "swing_modes",
             ModeList::SwingHorizontal => "swing_horizontal_modes",
@@ -451,6 +454,8 @@ impl ModeList {
             ModeList::Select => "select",
             ModeList::Effect => "light",
             ModeList::FanPreset | ModeList::FanDirection | ModeList::FanOscillate => "fan",
+            ModeList::Alarm => "alarm_control_panel",
+            ModeList::LockCommand => "lock",
             ModeList::Source | ModeList::SoundMode => "media_player",
             _ => "climate",
         }
@@ -472,7 +477,7 @@ impl ModeList {
     /// The attribute holding the current mode; `None`: it is the state.
     pub fn current_attr(self) -> Option<&'static str> {
         match self {
-            ModeList::Select | ModeList::Hvac => None,
+            ModeList::Select | ModeList::Hvac | ModeList::Alarm | ModeList::LockCommand => None,
             ModeList::Preset | ModeList::FanPreset => Some("preset_mode"),
             ModeList::FanDirection => Some("direction"),
             ModeList::FanOscillate => Some("oscillating"),
@@ -488,6 +493,9 @@ impl ModeList {
 
 /// The current mode of a list (the state for a select or the hvac mode).
 pub fn mode_current(st: &EntityState, list: ModeList) -> Option<&str> {
+    if list == ModeList::LockCommand {
+        return None;
+    }
     if list == ModeList::FanOscillate {
         return Some(match st.attr_bool("oscillating") {
             Some(true) => "yes",
@@ -500,9 +508,53 @@ pub fn mode_current(st: &EntityState, list: ModeList) -> Option<&str> {
     }
 }
 
+/// An alarm that rings or is about to: it can only be disarmed.
+fn alarm_changing(st: &EntityState) -> bool {
+    matches!(st.state.as_str(), "triggered" | "arming" | "pending")
+}
+
+/// The modes of an alarm, in HA's order, with their `supported_features` bit.
+const ALARM_MODES: &[(&str, u64)] = &[
+    ("disarmed", 0),
+    ("armed_custom_bypass", 16),
+    ("armed_vacation", 32),
+    ("armed_night", 4),
+    ("armed_away", 2),
+    ("armed_home", 1),
+];
+
+/// Whether a lock can get this command (`lock`, `unlock` or `open`) now.
+pub fn lock_can(st: &EntityState, command: &str) -> bool {
+    let already = match command {
+        "lock" => "locked",
+        "unlock" => "unlocked",
+        _ => "open",
+    };
+    !st.is_unavailable()
+        && (st.attr_bool("assumed_state") == Some(true)
+            || !(st.state == already
+                || matches!(st.state.as_str(), "opening" | "unlocking" | "locking")))
+}
+
+/// Whether HA wants a code for this mode of an alarm or command of a lock.
+pub fn needs_code(st: &EntityState, list: ModeList, mode: &str) -> bool {
+    let has_code = st.attr_str("code_format").is_some_and(|c| !c.is_empty());
+    match list {
+        ModeList::Alarm if mode != "disarmed" => {
+            has_code && st.attr_bool("code_arm_required") == Some(true)
+        }
+        ModeList::Alarm | ModeList::LockCommand => has_code,
+        _ => false,
+    }
+}
+
 /// The modes to offer: the entity's, or those of `only` it has, in that order.
 pub fn offered_modes(st: &EntityState, list: ModeList, only: &[String]) -> Vec<String> {
     let all = mode_options(st, list);
+    // Whatever modes the card names: an alarm going off can be stopped.
+    if list == ModeList::Alarm && alarm_changing(st) {
+        return all;
+    }
     if only.is_empty() {
         all
     } else {
@@ -512,6 +564,14 @@ pub fn offered_modes(st: &EntityState, list: ModeList, only: &[String]) -> Vec<S
 
 /// The modes an entity lists for `list`, in order.
 pub fn mode_options(st: &EntityState, list: ModeList) -> Vec<String> {
+    if list == ModeList::Alarm {
+        let changing = alarm_changing(st);
+        return ALARM_MODES
+            .iter()
+            .filter(|(m, bit)| *m == "disarmed" || (!changing && supported(st) & bit != 0))
+            .map(|(m, _)| m.to_string())
+            .collect();
+    }
     if let Some(fixed) = list.fixed_options() {
         return fixed.iter().map(|m| m.to_string()).collect();
     }
@@ -726,6 +786,10 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
             {
                 Control::ColorFavorites
             }
+            _ => Control::None,
+        },
+        Feature::LockOpenDoor => match st {
+            Some(s) if domain == "lock" && supported(s) & 1 != 0 => Control::OpenDoor,
             _ => Control::None,
         },
         // SET_POSITION (4) and SET_TILT_POSITION (128) in supported_features.

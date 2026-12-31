@@ -293,7 +293,7 @@ pub struct Ctx<'a> {
     /// Areas of area cards, by id (from the registries).
     pub areas: &'a HashMap<String, hada_core::area::Area>,
     /// Lights' favourite colours (from their registry entries).
-    pub favorites: &'a hada_core::favorites::Favorites,
+    pub favorites: &'a hada_core::favorites::EntityOptions,
 }
 
 struct Builder<'a> {
@@ -430,6 +430,8 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::FanPreset => "Preset",
         ModeList::FanDirection => "Direction",
         ModeList::FanOscillate => "Oscillation",
+        ModeList::Alarm => "Mode",
+        ModeList::LockCommand => "Lock",
     }
     .into()
 }
@@ -2099,7 +2101,7 @@ impl Builder<'_> {
             self.ctx.icons,
             self.ctx.translations,
         );
-        fill_favorites(
+        fill_options(
             &mut f,
             entity,
             feature,
@@ -2201,6 +2203,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::HueSaturation => ControlKind::HueSaturation,
         Control::ColorFavorites => ControlKind::ColorFavorites,
         Control::PositionButtons => ControlKind::PositionButtons,
+        Control::OpenDoor => ControlKind::OpenDoor,
         Control::Playback => ControlKind::Playback,
         Control::VolumeButtons(_) => ControlKind::VolumeButtons,
     }
@@ -2288,13 +2291,29 @@ pub fn fill_row(
 }
 
 /// A favourites row's colours (after `fill_feature`; nothing for other kinds).
-pub fn fill_favorites(
+pub fn fill_options(
     f: &mut FeatureData,
     entity: &EntityRef,
     feature: &Feature,
     st: Option<&EntityState>,
-    favorites: &hada_core::favorites::Favorites,
+    favorites: &hada_core::favorites::EntityOptions,
 ) {
+    let id = &*entity.entity_id;
+    if let (Feature::Modes { list, .. }, Some(s)) = (feature, st) {
+        for i in 0..f.buttons.row_count() {
+            let Some(mut b) = f.buttons.row_data(i) else {
+                continue;
+            };
+            let disabled = favorites.mode_disabled(id, s, *list, &b.value);
+            if b.disabled != disabled {
+                b.disabled = disabled;
+                f.buttons.set_row_data(i, b);
+            }
+        }
+    }
+    if let (Feature::LockOpenDoor, Some(s)) = (feature, st) {
+        f.available = !favorites.mode_disabled(id, s, ModeList::LockCommand, "open");
+    }
     if let (ControlKind::PositionButtons, Feature::CoverFavorites { tilt }) = (f.kind, feature) {
         let (attr, slider) = match tilt {
             true => ("current_tilt_position", SliderKind::CoverTilt),
@@ -2699,7 +2718,7 @@ mod tests {
 
     #[test]
     fn light_favourites() {
-        use hada_core::favorites::{FavoriteColors, Favorites, LightColor};
+        use hada_core::favorites::{EntityOptions, FavoriteColors, LightColor};
         let st = EntityState::new("on")
             .with_attr("supported_color_modes", json!(["color_temp"]))
             .with_attr("min_color_temp_kelvin", json!(2000))
@@ -2724,12 +2743,12 @@ mod tests {
                 &IconResolver::default(),
                 None,
             );
-            let favorites = Favorites {
+            let favorites = EntityOptions {
                 colors: favs.clone(),
                 ..Default::default()
             };
             let feature = Feature::LightColorFavorites;
-            fill_favorites(&mut f, &entity, &feature, Some(&st), &favorites);
+            fill_options(&mut f, &entity, &feature, Some(&st), &favorites);
             f
         };
         let a = fill("light.a");
