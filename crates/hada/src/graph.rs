@@ -3,13 +3,16 @@
 
 use crate::build_ui::{display_name, CardSlot};
 use crate::{FeatureData, GraphLine, GraphPlot, GraphSegment, GraphTick, GraphTimeline, LeafCard};
+use crate::{ForecastBar, ForecastLabel, ForecastPlot};
 use hada_core::chart::{self, Axis, Tone};
 use hada_core::domain;
+use hada_core::forecast_tile::{ForecastTile, Shown};
 use hada_core::history::{StatPoint, StateHistory};
 use hada_core::model::EntityRef;
 use hada_core::state::{EntityState, StateStore};
 use hada_core::timefmt::{self, Locale};
 use hada_core::translations::Translations;
+use hada_core::weather::{ForecastItem, ForecastType};
 use slint::{Color, Model, ModelRc, SharedString, VecModel};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -53,17 +56,32 @@ pub enum GraphSpec {
         features: Rc<VecModel<FeatureData>>,
         index: usize,
     },
+    /// A weather tile's `temperature-forecast` or `precipitation-forecast`.
+    Forecast {
+        entity: EntityRef,
+        tile: ForecastTile,
+        features: Rc<VecModel<FeatureData>>,
+        index: usize,
+    },
 }
 
+/// Received forecasts: of an entity, for the type asked for, with the type got.
+pub type Forecasts = HashMap<(Arc<str>, Option<ForecastType>), (ForecastType, Vec<ForecastItem>)>;
+
 impl GraphSpec {
+    /// In a row of a tile, not a card of its own.
+    pub fn is_feature(&self) -> bool {
+        matches!(self, GraphSpec::Trend { .. } | GraphSpec::Forecast { .. })
+    }
+
     pub fn entities(&self) -> &[EntityRef] {
         match self {
             GraphSpec::History { entities, .. } | GraphSpec::Statistics { entities, .. } => {
                 entities
             }
-            GraphSpec::Sensor { entity, .. } | GraphSpec::Trend { entity, .. } => {
-                std::slice::from_ref(entity)
-            }
+            GraphSpec::Sensor { entity, .. }
+            | GraphSpec::Trend { entity, .. }
+            | GraphSpec::Forecast { entity, .. } => std::slice::from_ref(entity),
         }
     }
 }
@@ -89,6 +107,7 @@ pub struct Sources<'a> {
     pub store: &'a StateStore,
     pub history: &'a HashMap<Arc<str>, StateHistory>,
     pub statistics: &'a StatisticsStore,
+    pub forecasts: &'a Forecasts,
     pub translations: Option<&'a Translations>,
     pub locale: &'static Locale,
     pub now: f64,
@@ -181,10 +200,83 @@ fn fill_trend(g: &GraphRef, src: &Sources<'_>) {
     features.set_row_data(*index, f);
 }
 
+/// Height of the hours or days below a forecast.
+const FORECAST_LABELS: f32 = 12.0;
+
+/// Redraw a tile's forecast.
+fn fill_forecast(g: &GraphRef, src: &Sources<'_>) {
+    let GraphSpec::Forecast {
+        entity,
+        tile,
+        features,
+        index,
+    } = &g.spec
+    else {
+        return;
+    };
+    let Some(mut f) = features.row_data(*index) else {
+        return;
+    };
+    let width = g
+        .plot_width
+        .unwrap_or(g.width - CARD_PADDING)
+        .max(20.0)
+        .round();
+    let height = TREND_HEIGHT - if tile.labels { FORECAST_LABELS } else { 0.0 };
+    let key = (entity.entity_id.clone(), tile.wanted);
+    let drawn = match (src.forecasts.get(&key), src.store.get(&entity.entity_id)) {
+        (Some((got, items)), Some(st)) => {
+            let zone = (
+                src.locale,
+                &hada_core::timefmt::local_offset as &dyn Fn(f64) -> i64,
+            );
+            hada_core::forecast_tile::draw(tile, *got, items, st, src.now, height, zone)
+        }
+        _ => Default::default(),
+    };
+    let mut plot = ForecastPlot {
+        height,
+        slots: drawn.slots as i32,
+        temperature: tile.shown == Shown::Temperature,
+        ..ForecastPlot::default()
+    };
+    if !drawn.line.is_empty() {
+        let size = (f64::from(width), f64::from(height));
+        let (line, area) = chart::smooth_path(&drawn.line, drawn.start, drawn.end, size);
+        (f.line, f.area) = (line.into(), area.into());
+    } else {
+        (f.line, f.area) = Default::default();
+    }
+    let color = crate::build_ui::color;
+    plot.bands = model(drawn.bands.iter().map(|c| color(*c)));
+    plot.bars = model(drawn.bars.iter().map(|b| ForecastBar {
+        x: b.x,
+        top: b.top,
+        bottom: b.bottom,
+        high: color(b.high),
+        low: color(b.low),
+        dot: b.dot,
+    }));
+    plot.labels = model(drawn.labels.iter().map(|(x, text)| ForecastLabel {
+        x: *x,
+        text: text.as_str().into(),
+    }));
+    f.forecast = plot;
+    f.graph_width = width;
+    features.set_row_data(*index, f);
+}
+
+fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items.collect::<Vec<_>>()))
+}
+
 /// Rewrite a graph card's plots, timelines and axes.
 pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
     if matches!(g.spec, GraphSpec::Trend { .. }) {
         return fill_trend(g, src);
+    }
+    if matches!(g.spec, GraphSpec::Forecast { .. }) {
+        return fill_forecast(g, src);
     }
     let now = src.now;
     let compact = matches!(g.spec, GraphSpec::Sensor { .. });
@@ -193,7 +285,7 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
             (now - f64::from(*hours) * 3600.0, true)
         }
         GraphSpec::Statistics { days, .. } => (now - f64::from(*days) * 86_400.0, false),
-        GraphSpec::Trend { .. } => return,
+        GraphSpec::Trend { .. } | GraphSpec::Forecast { .. } => return,
     };
     let mut numeric: Vec<Numeric> = Vec::new();
     let mut timelines: Vec<GraphTimeline> = Vec::new();
@@ -247,7 +339,7 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
                     });
                 }
             }
-            GraphSpec::Trend { .. } => {}
+            GraphSpec::Trend { .. } | GraphSpec::Forecast { .. } => {}
             GraphSpec::Statistics {
                 days, period, stat, ..
             } => {

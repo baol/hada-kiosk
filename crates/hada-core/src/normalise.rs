@@ -1,6 +1,7 @@
 //! Convert a [`LovelaceConfig`] into the renderer-facing [`Dashboard`] tree.
 
 use crate::domain;
+use crate::forecast_tile::Shown;
 use crate::lovelace::*;
 use crate::model::*;
 use crate::state_color;
@@ -895,6 +896,13 @@ pub fn feature(f: &FeatureConfig) -> Feature {
             max: number(f, "max").unwrap_or(100.0),
             levels: levels(f),
         },
+        "temperature-forecast" => forecast(f, Shown::Temperature),
+        "precipitation-forecast" => forecast(
+            f,
+            Shown::Precipitation {
+                probability: name(f, "precipitation_type") == Some("probability"),
+            },
+        ),
         "target-humidity" => Feature::TargetHumidity,
         "light-color-temp" => Feature::LightColorTemp,
         "light-color-favorites" => Feature::LightColorFavorites,
@@ -956,6 +964,24 @@ fn dropdown(f: &FeatureConfig, list: ModeList, key: &str) -> Feature {
 
 /// A climate mode feature: `style` (as in HA: hvac modes default to icons,
 /// the others to a dropdown) and the modes it names under `key`.
+fn name<'a>(f: &'a FeatureConfig, key: &str) -> Option<&'a str> {
+    f.extra.get(key)?.as_str()
+}
+
+fn forecast(f: &FeatureConfig, shown: Shown) -> Feature {
+    let up_to = |key, default, most| {
+        number(f, key).map_or(default, |n| n.clamp(1.0, f64::from(most)) as u32)
+    };
+    Feature::Forecast(ForecastTile {
+        shown,
+        wanted: name(f, "forecast_type").and_then(ForecastType::parse),
+        days: up_to("days_to_show", 7, 31),
+        hours: up_to("hours_to_show", 24, 24 * 7),
+        color: name(f, "color").and_then(crate::state_color::parse),
+        labels: f.extra.get("show_labels") != Some(&serde_json::Value::Bool(false)),
+    })
+}
+
 fn number(f: &FeatureConfig, key: &str) -> Option<f64> {
     f.extra.get(key)?.as_f64()
 }
@@ -2162,9 +2188,9 @@ views:
         let cals = d.calendar_entities();
         assert_eq!(cals.get("calendar.family"), Some(&7));
         assert_eq!(cals.len(), 1);
-        let weather = d.weather_entities();
-        assert_eq!(weather.len(), 1);
-        assert_eq!(weather.get("weather.home"), Some(&None));
+        let forecasts = d.forecasts();
+        assert_eq!(forecasts.len(), 1);
+        assert!(forecasts.contains(&("weather.home".into(), None)));
         assert_eq!(d.view_index("kiosk"), Some(3));
         assert_eq!(d.view_index("home"), Some(0));
         assert_eq!(d.view_index("2"), Some(2));

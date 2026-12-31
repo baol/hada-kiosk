@@ -5,6 +5,7 @@
 //! expanded, grid options are concrete, and each leaf knows which entity ids
 //! it displays.
 
+pub use crate::forecast_tile::ForecastTile;
 use crate::lovelace::{Segment, Severity};
 use crate::state_color::Rgb;
 use crate::visibility::{self, Condition};
@@ -453,6 +454,8 @@ pub enum Feature {
         max: f64,
         levels: Vec<(f64, Rgb)>,
     },
+    /// `temperature-forecast`, `precipitation-forecast` of a weather entity.
+    Forecast(ForecastTile),
     /// `media-player-playback`: a row of playback buttons. `controls`: the
     /// card's (None: HA's default row); `hide_disabled`: leave out the
     /// buttons that do not apply now instead of dimming them.
@@ -906,28 +909,6 @@ impl CardNode {
         }
     }
 
-    fn collect_weather(
-        &self,
-        out: &mut std::collections::BTreeMap<Arc<str>, Option<ForecastType>>,
-    ) {
-        match &self.kind {
-            CardKind::Weather {
-                entity,
-                show_forecast: true,
-                forecast_type,
-                ..
-            } => {
-                // One subscription per entity: the first card that names a type wins.
-                let e = out.entry(entity.entity_id.clone()).or_insert(None);
-                if e.is_none() {
-                    *e = *forecast_type;
-                }
-            }
-            CardKind::Grid { cards, .. } => cards.iter().for_each(|c| c.collect_weather(out)),
-            _ => {}
-        }
-    }
-
     fn collect_calendars(&self, out: &mut std::collections::BTreeMap<Arc<str>, u32>) {
         match &self.kind {
             CardKind::Calendar { entities, days } => {
@@ -1118,7 +1099,6 @@ impl Dashboard {
         out
     }
 
-    /// Weather entities whose forecast is shown, with the configured forecast type.
     /// Every template the dashboard renders, once each.
     pub fn templates(&self) -> std::collections::BTreeSet<Template> {
         let mut out = std::collections::BTreeSet::new();
@@ -1136,19 +1116,27 @@ impl Dashboard {
         out
     }
 
-    pub fn weather_entities(&self) -> std::collections::BTreeMap<Arc<str>, Option<ForecastType>> {
-        let mut out = std::collections::BTreeMap::new();
-        for v in &self.views {
-            match &v.layout {
-                Layout::Masonry(cards) | Layout::Panel(cards) => {
-                    cards.iter().for_each(|c| c.collect_weather(&mut out))
-                }
-                Layout::Sections { sections, .. } => sections
-                    .iter()
-                    .flat_map(|s| s.cards.iter())
-                    .for_each(|c| c.collect_weather(&mut out)),
+    /// The forecasts shown: weather entities with the `forecast_type` configured
+    /// for them (`None`: the first one the entity has).
+    pub fn forecasts(&self) -> std::collections::BTreeSet<(Arc<str>, Option<ForecastType>)> {
+        let mut out = std::collections::BTreeSet::new();
+        self.for_each_card(&mut |c| match &c.kind {
+            CardKind::Weather {
+                entity,
+                show_forecast: true,
+                forecast_type,
+                ..
+            } => {
+                out.insert((entity.entity_id.clone(), *forecast_type));
             }
-        }
+            CardKind::Tile {
+                entity, features, ..
+            } => out.extend(features.iter().filter_map(|f| match f {
+                Feature::Forecast(t) => Some((entity.entity_id.clone(), t.wanted)),
+                _ => None,
+            })),
+            _ => {}
+        });
         out
     }
 }

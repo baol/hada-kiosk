@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle, LastTap } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot } from "../types.slint";
+import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot, ForecastPlot } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
 export global Picker {
@@ -345,6 +345,84 @@ component FeatureRow {
                 stroke: root.feature.tint.with-alpha(0.8);
                 stroke-width: 2px;
                 commands: root.feature.line;
+            }
+        }
+        if root.feature.kind == ControlKind.forecast: forecast := Rectangle {
+            property <ForecastPlot> plot: root.feature.forecast;
+            height: 42px;
+            horizontal-stretch: 1;
+            clip: true;
+            function report() {
+                if self.width > 0 && abs(self.width / 1px - root.feature.graph-width) >= 1 {
+                    Actions.graph-width(root.card-id, self.width / 1px);
+                }
+            }
+            changed width => { self.report(); }
+            init => { self.report(); }
+            // The software renderer draws a line in one colour: a strip of it
+            // for each.
+            if root.feature.line != "": Rectangle {
+                y: 0;
+                height: forecast.plot.height * 1px;
+                for c[i] in forecast.plot.bands: strip := Rectangle {
+                    y: i * self.height;
+                    height: parent.height / forecast.plot.bands.length;
+                    clip: true;
+                    Path {
+                        x: 0;
+                        y: -strip.y;
+                        width: forecast.width;
+                        height: forecast.plot.height * 1px;
+                        viewbox-width: max(1, root.feature.graph-width);
+                        viewbox-height: forecast.plot.height;
+                        fill: c.with-alpha(0.1);
+                        commands: root.feature.area;
+                    }
+                    Path {
+                        // As for the trend graph.
+                        x: -1px;
+                        y: -strip.y - 1px;
+                        width: forecast.width + 2px;
+                        height: forecast.plot.height * 1px + 2px;
+                        viewbox-width: max(1, root.feature.graph-width);
+                        viewbox-height: forecast.plot.height;
+                        stroke: c.with-alpha(0.8);
+                        stroke-width: 2px;
+                        commands: root.feature.line;
+                    }
+                }
+            }
+            for b in forecast.plot.bars: Rectangle {
+                property <length> most: forecast.plot.temperature ? 8px : 16px;
+                property <length> cap: min(self.width, self.height) / 2;
+                width: b.dot ? 3px : max(1px, min(self.most, forecast.width / max(1, forecast.plot.slots) - 4px));
+                height: b.dot ? 3px : (b.bottom - b.top) * 1px;
+                x: b.x * forecast.width - self.width / 2;
+                y: b.bottom * 1px - self.height;
+                if b.dot || !forecast.plot.temperature: Rectangle {
+                    border-top-left-radius: b.dot ? 1.5px : min(self.width / 4, self.height);
+                    border-top-right-radius: self.border-top-left-radius;
+                    border-bottom-left-radius: b.dot ? 1.5px : 0;
+                    border-bottom-right-radius: self.border-bottom-left-radius;
+                    background: b.high.with-alpha(0.4);
+                }
+                // The software renderer draws a gradient without round corners:
+                // it goes between two round ends.
+                if !b.dot && forecast.plot.temperature: Rectangle {
+                    Rectangle { y: 0; height: 2 * cap; border-radius: cap; background: b.high; }
+                    Rectangle { y: parent.height - self.height; height: 2 * cap; border-radius: cap; background: b.low; }
+                    Rectangle { y: cap; height: parent.height - 2 * cap; background: @linear-gradient(180deg, b.high, b.low); }
+                }
+            }
+            for l in forecast.plot.labels: Text {
+                // The line's hours go from edge to edge, the others are centred.
+                x: root.feature.line != "" ? l.x * (forecast.width - self.width) : l.x * forecast.width - self.width / 2;
+                y: forecast.height - 10px;
+                height: 10px;
+                vertical-alignment: center;
+                font-size: 9px;
+                color: Theme.text-dim;
+                text: l.text;
             }
         }
         if root.feature.kind == ControlKind.bar-gauge: Rectangle {

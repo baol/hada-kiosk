@@ -107,7 +107,7 @@ pub enum Tint {
     Heading(HeadingColor),
 }
 
-fn color([r, g, b]: Rgb) -> slint::Color {
+pub(crate) fn color([r, g, b]: Rgb) -> slint::Color {
     slint::Color::from_rgb_u8(r, g, b)
 }
 
@@ -264,6 +264,7 @@ impl Built {
 #[derive(Clone)]
 pub struct WeatherRef {
     pub rows: Rc<VecModel<RowData>>,
+    pub wanted: Option<hada_core::weather::ForecastType>,
     /// Forecast columns that fit the card.
     pub max_items: usize,
 }
@@ -290,6 +291,7 @@ pub struct Ctx<'a> {
     /// Fetched history and statistics for graph cards.
     pub history: &'a HashMap<Arc<str>, hada_core::history::StateHistory>,
     pub statistics: &'a crate::graph::StatisticsStore,
+    pub forecasts: &'a crate::graph::Forecasts,
     /// Areas of area cards, by id (from the registries).
     pub areas: &'a HashMap<String, hada_core::area::Area>,
     /// Lights' favourite colours (from their registry entries).
@@ -1216,6 +1218,15 @@ impl Builder<'_> {
                         };
                         self.graph(&mut leaf, slot.clone(), spec);
                     }
+                    if let Feature::Forecast(tile) = f {
+                        let spec = crate::graph::GraphSpec::Forecast {
+                            entity: entity.clone(),
+                            tile: tile.clone(),
+                            features: features_model.clone(),
+                            index: idx,
+                        };
+                        self.graph(&mut leaf, slot.clone(), spec);
+                    }
                     self.index
                         .entry(entity.entity_id.clone())
                         .or_default()
@@ -1549,8 +1560,8 @@ impl Builder<'_> {
                 entity,
                 show_current,
                 show_forecast,
+                forecast_type,
                 display,
-                ..
             } => {
                 leaf.kind = 10;
                 leaf.show_state = *show_current;
@@ -1579,6 +1590,7 @@ impl Builder<'_> {
                         .or_default()
                         .push(WeatherRef {
                             rows: rows_model.clone(),
+                            wanted: *forecast_type,
                             max_items: forecast_columns(self.width_hint),
                         });
                 }
@@ -1884,7 +1896,7 @@ impl Builder<'_> {
         slot: Option<CardSlot>,
         spec: crate::graph::GraphSpec,
     ) {
-        if !matches!(spec, crate::graph::GraphSpec::Trend { .. }) {
+        if !spec.is_feature() {
             leaf.kind = 16;
         }
         let Some(slot) = slot else { return };
@@ -1903,6 +1915,7 @@ impl Builder<'_> {
                 store: self.ctx.store,
                 history: self.ctx.history,
                 statistics: self.ctx.statistics,
+                forecasts: self.ctx.forecasts,
                 translations: self.ctx.translations,
                 locale: self.ctx.locale,
                 now: hada_core::timefmt::now_unix(),
@@ -2232,6 +2245,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::OpenDoor => ControlKind::OpenDoor,
         Control::TrendGraph => ControlKind::TrendGraph,
         Control::BarGauge(_) => ControlKind::BarGauge,
+        Control::Forecast => ControlKind::Forecast,
         Control::Playback => ControlKind::Playback,
         Control::VolumeButtons(_) => ControlKind::VolumeButtons,
     }
@@ -2941,6 +2955,7 @@ mod tests {
                 screen_width: 900.0,
                 history: &HashMap::new(),
                 statistics: &HashMap::new(),
+                forecasts: &Default::default(),
                 areas: &HashMap::new(),
                 favorites: &Default::default(),
             },

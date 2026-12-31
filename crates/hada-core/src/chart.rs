@@ -443,32 +443,32 @@ fn sample(
     out
 }
 
+/// The values at the bottom and top of a [`smooth_path`]: a tenth of the range
+/// below and above the points'.
+pub(crate) fn line_range(points: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let mut values = points.iter().map(|p| p.1);
+    let first = values.next()?;
+    let (lo, hi) = values.fold((first, first), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let range = if hi > lo { hi - lo } else { lo.abs() * 0.1 };
+    let (lo, hi) = (lo - range * 0.1, hi + range * 0.1);
+    Some((lo, if hi > lo { hi } else { lo + 1.0 }))
+}
+
 /// A curve through the middles between points, and the area from it to zero (or
 /// to the edge of the box, when all values are on one side of it).
-fn smooth_path(
+pub fn smooth_path(
     points: &[(f64, f64)],
     start: f64,
     now: f64,
     (width, height): (f64, f64),
 ) -> (String, String) {
     use std::fmt::Write;
-    let (lo, hi) = points
-        .iter()
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-            (lo.min(p.1), hi.max(p.1))
-        });
-    let range = if hi > lo { hi - lo } else { lo.abs() * 0.1 };
-    let (mut lo, mut hi) = (lo - range * 0.1, hi + range * 0.1);
+    let (lo, hi) = line_range(points).unwrap_or((0.0, 1.0));
     let mut zero = height;
     if hi < 0.0 {
         zero = 0.0;
     } else if lo < 0.0 {
         zero = hi / (hi - lo) * height;
-    } else {
-        lo = lo.max(0.0);
-    }
-    if hi <= lo {
-        hi = lo + 1.0;
     }
     let at = |p: &(f64, f64)| {
         (

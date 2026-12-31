@@ -73,13 +73,7 @@ pub struct App {
     calendar_events: std::collections::HashMap<String, Vec<hada_core::ha::ws::CalendarEvent>>,
     /// Last result of each template, for markdown cards rebuilt later.
     templates: std::collections::HashMap<hada_core::model::Template, Result<String, String>>,
-    forecasts: std::collections::HashMap<
-        String,
-        (
-            hada_core::weather::ForecastType,
-            Vec<hada_core::weather::ForecastItem>,
-        ),
-    >,
+    forecasts: crate::graph::Forecasts,
     /// Home Assistant address, for relative artwork URLs.
     base_url: Option<String>,
     /// Decoded album art per media player, and the URL it was asked for.
@@ -426,6 +420,7 @@ impl App {
             }
             HaEvent::Forecast {
                 entity_id,
+                wanted,
                 forecast_type,
                 items,
             } => {
@@ -435,7 +430,7 @@ impl App {
                     .as_ref()
                     .and_then(|b| b.weather.get(entity_id.as_str()))
                 {
-                    for r in refs {
+                    for r in refs.iter().filter(|r| r.wanted == wanted) {
                         r.rows.set_vec(build_ui::forecast_rows(
                             &items,
                             hourly,
@@ -445,7 +440,10 @@ impl App {
                         ));
                     }
                 }
-                self.forecasts.insert(entity_id, (forecast_type, items));
+                let entity_id: Arc<str> = entity_id.into();
+                self.forecasts
+                    .insert((entity_id.clone(), wanted), (forecast_type, items));
+                self.refresh_graphs(Some(&[entity_id].into()));
             }
             HaEvent::Template { template, result } => {
                 if let Some(rows) = self.built.as_ref().and_then(|b| b.templates.get(&template)) {
@@ -587,6 +585,7 @@ impl App {
                 screen_width: self.screen_width,
                 history: &self.history,
                 statistics: &self.statistics,
+                forecasts: &self.forecasts,
                 areas: &self.areas,
                 favorites: &self.favorites,
             },
@@ -644,9 +643,10 @@ impl App {
         for (template, result) in self.templates.clone() {
             self.handle(HaEvent::Template { template, result });
         }
-        for (entity_id, (forecast_type, items)) in self.forecasts.clone() {
+        for ((entity_id, wanted), (forecast_type, items)) in self.forecasts.clone() {
             self.handle(HaEvent::Forecast {
-                entity_id,
+                entity_id: entity_id.to_string(),
+                wanted,
                 forecast_type,
                 items,
             });
@@ -997,6 +997,7 @@ impl App {
             store: &self.store,
             history: &self.history,
             statistics: &self.statistics,
+            forecasts: &self.forecasts,
             translations: self.translations.as_ref(),
             locale: self.locale,
             now: hada_core::timefmt::now_unix(),
@@ -1034,6 +1035,7 @@ impl App {
             store: &self.store,
             history: &self.history,
             statistics: &self.statistics,
+            forecasts: &self.forecasts,
             translations: self.translations.as_ref(),
             locale: self.locale,
             now: hada_core::timefmt::now_unix(),
@@ -2911,6 +2913,60 @@ views:
         assert_eq!(bar("", "unavailable", ppm.clone()), None);
         assert_eq!(bar("", "40", json!({})), None, "not a number");
         assert_eq!(bar(", min: 5, max: 5", "5", ppm.clone()), None);
+    }
+
+    #[test]
+    fn forecast_tiles() {
+        use hada_core::weather::ForecastType::{Daily, Hourly};
+        let day = 86_400.0;
+        let now = hada_core::timefmt::now_unix();
+        let iso = |t: f64| {
+            let w = hada_core::timefmt::WallClock::from_unix(t, 0);
+            format!(
+                "{}-{:02}-{:02}T{:02}:00:00Z",
+                w.year, w.month, w.day, w.hour
+            )
+        };
+        let send = |f: &Fixture, wanted, forecast_type, step: f64| {
+            let items: Vec<_> = (0..5)
+                .map(|i| json!({ "datetime": iso(now + step * f64::from(i)), "temperature": 10 + i, "templow": i, "precipitation": i }))
+                .collect();
+            f.app.borrow_mut().handle(HaEvent::Forecast {
+                entity_id: "weather.home".into(),
+                wanted,
+                forecast_type,
+                items: hada_core::weather::parse_forecast(&json!(items)),
+            });
+        };
+        let attrs = json!({ "supported_features": 3, "temperature": 9 });
+        let f = one_feature("weather.home", "temperature-forecast, days_to_show: 4");
+        f.set_state("weather.home", "sunny", attrs.clone());
+        assert_eq!(first_feature(&f).unwrap().kind, ControlKind::Forecast);
+        send(&f, None, Daily, day);
+        let plot = first_feature(&f).unwrap().forecast;
+        assert_eq!((plot.bars.row_count(), plot.labels.row_count()), (4, 4));
+        // A state keeps the drawing; another type's forecast is not for it.
+        f.set_state("weather.home", "cloudy", attrs.clone());
+        send(&f, Some(Hourly), Hourly, 3600.0);
+        assert_eq!(first_feature(&f).unwrap().forecast.bars.row_count(), 4);
+
+        let hourly = "temperature-forecast, forecast_type: hourly, show_labels: false";
+        let f = one_feature("weather.home", hourly);
+        f.set_state("weather.home", "sunny", attrs.clone());
+        send(&f, Some(Hourly), Hourly, 3600.0);
+        let feature = first_feature(&f).unwrap();
+        assert!(feature.line.starts_with('M'), "{}", feature.line);
+        assert_eq!(feature.forecast.labels.row_count(), 0);
+
+        let f = one_feature("weather.home", "precipitation-forecast");
+        f.set_state("weather.home", "sunny", attrs);
+        send(&f, None, Daily, day);
+        let bars = first_feature(&f).unwrap().forecast.bars;
+        let dots: Vec<bool> = bars.iter().map(|b| b.dot).collect();
+        assert_eq!(dots, [true, false, false, false, false]);
+        // Without forecasts there is no feature.
+        f.set_state("weather.home", "sunny", json!({}));
+        assert_eq!(first_feature(&f).unwrap().kind, ControlKind::None);
     }
 
     #[test]
