@@ -838,7 +838,7 @@ impl App {
         // The modes the tapped feature offers (its `only` list), else all of them.
         let only = self.feature_modes(id.as_str(), list);
         let options = st
-            .map(|s| hada_core::domain::offered_modes(s, list, &only))
+            .map(|s| self.favorites.modes(&id, s, list, &only))
             .unwrap_or_default();
         let current = st
             .and_then(|s| hada_core::domain::mode_current(s, list))
@@ -2798,6 +2798,72 @@ views:
             (call.service.as_str(), &call.service_data["mode"]),
             ("set_mode", &json!("sleep"))
         );
+    }
+
+    #[test]
+    fn timer_actions() {
+        let mut f = one_feature("timer.y", "timer-actions");
+        f.set_state("timer.y", "idle", json!({}));
+        assert_eq!(feature_buttons(&f), ["start", "pause", "cancel"]);
+        assert_eq!(enabled(&f), [true, false, false]);
+        f.set_state("timer.y", "active", json!({}));
+        assert_eq!(feature_buttons(&f), ["restart", "pause", "cancel"]);
+        f.draw();
+        f.calls();
+        for x in [150.0, 224.0, 300.0] {
+            f.tap(x, 96.0);
+        }
+        assert_eq!(f.calls(), ["timer.start", "timer.pause", "timer.cancel"]);
+        f.set_state("timer.y", "paused", json!({}));
+        assert_eq!(enabled(&f), [true, false, true]);
+    }
+
+    #[test]
+    fn timer_presets() {
+        let mut f = one_feature("timer.y", "timer-presets");
+        f.set_state("timer.y", "idle", json!({}));
+        assert!(feature_buttons(&f).is_empty(), "none set in Home Assistant");
+        let entries = json!({ "timer.y": { "options": { "timer": {
+            "presets": [300, 90.7, 0, 300, 3600] } } } });
+        options(&f, entries.clone());
+        assert_eq!(feature_buttons(&f), ["300", "90", "3600"]);
+        f.draw();
+        f.calls();
+        f.tap(150.0, 96.0);
+        let started = f.commands().into_iter().find_map(|c| match c {
+            HaCommand::CallService(c) => Some(c),
+            _ => None,
+        });
+        let started = started.unwrap();
+        assert_eq!(
+            (started.service.as_str(), &started.service_data["duration"]),
+            ("start", &json!(300))
+        );
+
+        let f = one_feature("timer.y", "timer-presets, style: dropdown");
+        f.set_state("timer.y", "idle", json!({}));
+        assert!(feature_buttons(&f).is_empty());
+        options(&f, entries);
+        assert_eq!(feature_buttons(&f), ["Select: Presets"]);
+        f.draw();
+        f.tap(224.0, 96.0);
+        let labels: Vec<_> = f.ui.global::<Picker>().get_options().iter().collect();
+        assert_eq!(labels, ["5:00", "1:30", "1:00:00"]);
+    }
+
+    #[test]
+    fn counter_actions() {
+        let mut f = one_feature("counter.y", "counter-actions");
+        f.set_state("counter.y", "3", json!({ "minimum": 0, "maximum": 3 }));
+        assert_eq!(feature_buttons(&f), ["decrement", "reset", "increment"]);
+        assert_eq!(enabled(&f), [true, true, false]);
+        f.draw();
+        f.calls();
+        f.tap(150.0, 96.0);
+        f.tap(224.0, 96.0);
+        assert_eq!(f.calls(), ["counter.decrement", "counter.reset"]);
+        f.set_state("counter.y", "0", json!({ "minimum": 0, "maximum": null }));
+        assert_eq!(enabled(&f), [false, true, true]);
     }
 
     #[test]

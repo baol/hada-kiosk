@@ -39,6 +39,9 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     // water heaters and humidifiers
     "operation_list",
     "available_modes",
+    // counters
+    "minimum",
+    "maximum",
     // vacuums
     "fan_speed",
     "fan_speed_list",

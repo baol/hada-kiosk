@@ -299,6 +299,17 @@ impl EntityAction {
                         return (domain == list.domain())
                             .then(|| ServiceCall::new(domain, service, id));
                     }
+                    ModeList::TimerPreset => {
+                        let seconds: u32 = mode.parse().ok()?;
+                        return (domain == "timer").then(|| {
+                            ServiceCall::new(domain, "start", id).with("duration", json!(seconds))
+                        });
+                    }
+                    ModeList::TimerAction | ModeList::CounterAction => {
+                        let service = if mode == "restart" { "start" } else { mode };
+                        return (domain == list.domain())
+                            .then(|| ServiceCall::new(domain, service, id));
+                    }
                     // The mode is the service (see domain::offered_modes).
                     ModeList::VacuumCommand | ModeList::MowerCommand | ModeList::ValveCommand => {
                         return (domain == list.domain())

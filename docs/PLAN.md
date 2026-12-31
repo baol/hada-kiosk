@@ -26,19 +26,19 @@ brightness, fan speed (buttons or slider, `style:`), presets, direction and
 oscillation, favourite cover positions and tilts, alarm modes, lock commands
 and opening a door, vacuum and lawn mower commands, vacuum fan speed, valve
 open/close, position and favourites, water heater modes, humidifier toggle and
-modes, numeric input, target temperature, update actions, media volume slider,
-select options, button, the climate hvac / preset / fan / swing / horizontal
-swing modes (`style: icons` or `dropdown`, and the list of modes to show),
-target humidity, light colour temperature, light colour (`controls: hue`,
-`saturation`, `hue_saturation`), light effect and light colour favourites (from
-the light's registry entry, else HA's defaults; read with
-`config/entity_registry/get_entries` at connect), media playback (HA's default
-row or `controls:`, dimmed or `hide_disabled_controls`), media source, sound
-mode and volume buttons. Mode lists reuse `ModeList` and the option list; a new
-list of modes is another `ModeList`. Colour sliders use `GradientSlider`.
-Missing, in groups; each group is one PR, the first group first:
-1. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
-2. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+modes, timer actions and presets, counter actions, numeric input, target
+temperature, update actions, media volume slider, select options, button, the
+climate hvac / preset / fan / swing / horizontal swing modes (`style: icons` or
+`dropdown`, and the list of modes to show), target humidity, light colour
+temperature, light colour (`controls: hue`, `saturation`, `hue_saturation`),
+light effect and light colour favourites (from the light's registry entry, else
+HA's defaults; read with `config/entity_registry/get_entries` at connect),
+media playback (HA's default row or `controls:`, dimmed or
+`hide_disabled_controls`), media source, sound mode and volume buttons. Mode
+lists reuse `ModeList` and the option list; a new list of modes is another
+`ModeList`. Colour sliders use `GradientSlider`. Missing, in groups; each group
+is one PR, the first group first:
+1. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
 
 ### P1.2 Markdown formatting — todo
@@ -136,6 +136,17 @@ A lock or alarm that needs a code works only if it has a default code in Home
 Assistant; otherwise its buttons are dimmed. HA asks for the code in a dialog.
 - To decide: a keypad over the dashboard would be a fourth popup. The keypad of
   the `alarm-panel` card (P2.1) needs none, but covers alarms only.
+
+### P2.9 Timers count down — todo
+A timer shows its state ("Active"); HA shows the time that is left, counting
+down each second, in tiles, badges, entities and glance cards.
+- Done when: a running timer shows the time to `finishes_at`, a paused one its
+  `remaining`, without redrawing more than the text.
+
+### P2.10 `date-set` tile feature — question for the maintainer
+A button that sets the date of an `input_datetime`, `date` or `datetime`. HA
+opens a calendar.
+- To decide: a calendar would be a fourth popup.
 
 ## P3: looks, custom cards and the rest
 

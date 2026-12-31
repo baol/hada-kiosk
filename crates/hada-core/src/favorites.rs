@@ -38,12 +38,29 @@ pub struct EntityOptions {
     pub colors: FavoriteColors,
     /// Of covers and valves.
     pub covers: HashMap<String, CoverPositions>,
+    /// The durations offered for a timer, in seconds.
+    pub timers: HashMap<String, Vec<u32>>,
     /// Locks and alarms with a default code (the code itself is not kept):
     /// Home Assistant adds it to a call without one.
     pub with_code: HashSet<String>,
 }
 
 impl EntityOptions {
+    /// The modes a feature offers: those of the state, or a timer's presets.
+    pub fn modes(
+        &self,
+        entity_id: &str,
+        st: &EntityState,
+        list: ModeList,
+        only: &[String],
+    ) -> Vec<String> {
+        if list == ModeList::TimerPreset {
+            let presets = self.timers.get(entity_id).into_iter().flatten();
+            return presets.map(u32::to_string).collect();
+        }
+        domain::offered_modes(st, list, only)
+    }
+
     /// Whether a button of an alarm or lock does nothing now: the command does
     /// not apply, or it needs a code, which hada cannot ask for.
     pub fn mode_disabled(
@@ -250,7 +267,21 @@ pub fn from_registry_entries(v: &Value) -> EntityOptions {
         })
         .map(|(id, _)| id.clone())
         .collect();
+    let timers = entries
+        .iter()
+        .filter_map(|(id, e)| {
+            let list = e.pointer("/options/timer/presets")?.as_array()?;
+            let mut out: Vec<u32> = Vec::new();
+            for p in list.iter().filter_map(Value::as_f64).map(|p| p as u32) {
+                if p > 0 && !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+            Some((id.clone(), out))
+        })
+        .collect();
     EntityOptions {
+        timers,
         colors,
         covers,
         with_code,
