@@ -86,12 +86,6 @@ whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well,
   with tests in `normalise.rs`.
 
-### P1.9 Cover buttons wider than their tile — todo
-The three buttons of `cover-open-close` do not shrink in a tile of 6 columns:
-the last one runs past the tile's edge.
-- Done when: they share the tile's width in a `--screenshot` with two such
-  tiles side by side.
-
 ### P1.10 Icons and names of heading badges — todo
 A heading's entity badges read only `entity`: their `icon`, `name`, `color`,
 `show_icon`, `show_state` and `visibility` are ignored.

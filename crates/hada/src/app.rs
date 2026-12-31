@@ -2300,6 +2300,38 @@ views:
     }
 
     #[test]
+    fn cover_buttons_share_the_width_of_their_tile() {
+        let mut f = fixture(
+            r#"
+views:
+  - type: sections
+    max_columns: 2
+    sections:
+      - cards:
+          - type: tile
+            entity: cover.y
+            features: [{ type: cover-open-close }]
+"#,
+        );
+        f.set_state("cover.y", "open", json!({ "supported_features": 15 }));
+        f.draw();
+        f.calls();
+        // Half a section: the tile's content is 193 px wide from x = 128.
+        for x in [158.0, 224.0, 270.0, 315.0] {
+            f.tap(x, 96.0);
+        }
+        assert_eq!(
+            f.calls(),
+            [
+                "cover.open_cover",
+                "cover.stop_cover",
+                "cover.close_cover",
+                "cover.close_cover"
+            ]
+        );
+    }
+
+    #[test]
     fn a_tap_on_the_status_chip_refreshes_the_dashboard_when_connected() {
         let mut f = fixture(PANEL);
         refresh_on_status_tap(&f.ui);
