@@ -66,6 +66,7 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
             show_state: true,
             show_icon: true,
             tap: entity_tap(id, None),
+            visibility: Vec::new(),
         }),
         BadgeConfig::Object(o) => {
             let id = o.entity.as_deref()?;
@@ -79,6 +80,7 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
                 show_state: o.show_state.unwrap_or(true),
                 show_icon: o.show_icon.unwrap_or(true),
                 tap: entity_tap(id, o.tap_action.as_ref()),
+                visibility: visibility::parse_list(o.visibility.as_ref(), None),
             })
         }
     }

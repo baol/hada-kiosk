@@ -58,6 +58,8 @@ pub struct Badge {
     pub show_icon: bool,
     /// What a tap does; `None` = not tappable.
     pub tap: Option<ActionSpec>,
+    /// The badge is shown only while all of these are met.
+    pub visibility: Vec<Condition>,
 }
 
 /// Reference to an entity with optional display overrides from the config.
@@ -581,6 +583,9 @@ impl Dashboard {
         for v in &self.views {
             for b in &v.badges {
                 out.insert(b.entity.entity_id.clone());
+                b.visibility
+                    .iter()
+                    .for_each(|c| c.collect_entities(&mut out));
             }
             match &v.layout {
                 Layout::Masonry(cards) | Layout::Panel(cards) => {
@@ -599,7 +604,7 @@ impl Dashboard {
         out
     }
 
-    /// Every card's and section's `visibility` list, in a fixed order.
+    /// Every badge's, card's and section's `visibility` list, in a fixed order.
     fn for_each_visibility(&self, f: &mut impl FnMut(&[Condition])) {
         fn card(c: &CardNode, f: &mut impl FnMut(&[Condition])) {
             if !c.visibility.is_empty() {
@@ -610,6 +615,9 @@ impl Dashboard {
             }
         }
         for v in &self.views {
+            for b in v.badges.iter().filter(|b| !b.visibility.is_empty()) {
+                f(&b.visibility);
+            }
             match &v.layout {
                 Layout::Masonry(cards) | Layout::Panel(cards) => {
                     cards.iter().for_each(|c| card(c, f))

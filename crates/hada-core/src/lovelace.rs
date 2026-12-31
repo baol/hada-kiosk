@@ -55,6 +55,7 @@ pub struct BadgeObject {
     pub show_state: Option<bool>,
     pub show_icon: Option<bool>,
     pub tap_action: Option<ActionConfig>,
+    pub visibility: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
