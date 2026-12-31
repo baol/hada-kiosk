@@ -40,6 +40,7 @@ export struct RowData {
     grid-row: int,
     grid-col: int,
     tappable: bool,         // badge, glance item, tile: a tap runs its action
+    tint: color,            // badge, tile: the colour of its icon
 }
 
 // One mode of a mode feature shown as buttons (`style: icons`).
@@ -89,6 +90,8 @@ export struct FeatureData {
     track2: Track,
     // light-color-favorites: the favourites' colours, in order.
     colors: [color],
+    // Of a toggle, a slider and the current one of a row of buttons.
+    tint: color,
     // media-player-playback: how many buttons a narrow tile shows.
     count-narrow: int,
 }

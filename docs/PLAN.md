@@ -86,13 +86,6 @@ whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well,
   with tests in `normalise.rs`.
 
-### P1.8 `color` of tiles and badges — todo
-Not read: an active tile is always amber, an inactive one or a sensor grey, a
-cover's slider purple. HA colours the icon, its circle and the sliders and
-buttons of the features with it, by name (`teal`) or as `#rrggbb`.
-- Done when: tiles, their features and badges take their `color`, else HA's
-  colour for the entity's domain and state, in a `--screenshot`.
-
 ### P1.9 Cover buttons wider than their tile — todo
 The three buttons of `cover-open-close` do not shrink in a tile of 6 columns:
 the last one runs past the tile's edge.

@@ -10,6 +10,7 @@ use hada_core::domain::{self, Control, SliderKind as CoreSliderKind};
 use hada_core::icons::IconResolver;
 use hada_core::model::*;
 use hada_core::state::{EntityState, StateStore};
+use hada_core::state_color::{self, Rgb};
 use hada_core::timefmt::Locale;
 use hada_core::translations::Translations;
 use hada_core::wall_search::WallSearch;
@@ -94,6 +95,19 @@ pub struct RowSpec {
     pub hide: Option<(bool, bool, bool)>,
     /// A tile's `state_content` (empty: the state).
     pub state_content: Vec<String>,
+    /// How the icon of a tile or badge is coloured.
+    pub tint: Option<Tint>,
+}
+
+/// Which of HA's colour rules a row follows, with the card's own `color`.
+#[derive(Debug, Clone, Copy)]
+pub enum Tint {
+    Tile(Option<Rgb>),
+    Badge(Option<Rgb>),
+}
+
+fn color([r, g, b]: Rgb) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
 }
 
 #[derive(Clone)]
@@ -108,6 +122,8 @@ pub enum RowRef {
         index: usize,
         entity: EntityRef,
         feature: Feature,
+        /// The tile's `color`.
+        color: Option<Rgb>,
     },
     /// This entity participates in a card's header toggle.
     Header { card_id: usize },
@@ -870,6 +886,7 @@ impl Builder<'_> {
                 attribute: None,
                 hide: Some((!b.show_name, !b.show_state, !b.show_icon)),
                 state_content: Vec::new(),
+                tint: Some(Tint::Badge(b.color)),
             };
             let mut row = RowData::default();
             fill_row(
@@ -1131,6 +1148,7 @@ impl Builder<'_> {
                 vertical,
                 tap,
                 icon_tap,
+                color,
                 state_content,
             } => {
                 leaf.kind = 0;
@@ -1146,22 +1164,16 @@ impl Builder<'_> {
                 }
                 // A select tile lists its options on a tap, so its row carries the control.
                 let interactive = domain::is_select(entity.domain());
-                if state_content.is_empty() {
-                    self.push_row(&rows_model, card_id, entity, interactive, None, 0);
-                } else {
-                    self.push_row_spec(
-                        &rows_model,
-                        RowSpec {
-                            entity: entity.clone(),
-                            interactive,
-                            action_name: None,
-                            attribute: None,
-                            hide: None,
-                            state_content: state_content.clone(),
-                        },
-                        0,
-                    );
-                }
+                let spec = RowSpec {
+                    entity: entity.clone(),
+                    interactive,
+                    action_name: None,
+                    attribute: None,
+                    hide: None,
+                    state_content: state_content.clone(),
+                    tint: Some(Tint::Tile(*color)),
+                };
+                self.push_row_spec(&rows_model, spec, 0);
                 if let Some(mut row) = rows_model.row_data(0).filter(|_| tap.is_some()) {
                     row.tappable = true;
                     rows_model.set_row_data(0, row);
@@ -1172,7 +1184,7 @@ impl Builder<'_> {
                         continue;
                     }
                     let idx = features_model.row_count();
-                    let data = self.feature_data(entity, f);
+                    let data = self.feature_data(entity, f, *color);
                     features_model.push(data);
                     self.index
                         .entry(entity.entity_id.clone())
@@ -1182,6 +1194,7 @@ impl Builder<'_> {
                             index: idx,
                             entity: entity.clone(),
                             feature: f.clone(),
+                            color: *color,
                         });
                 }
             }
@@ -1258,6 +1271,7 @@ impl Builder<'_> {
                                 attribute: None,
                                 hide: None,
                                 state_content: Vec::new(),
+                                tint: None,
                             },
                         });
                 }
@@ -1293,6 +1307,7 @@ impl Builder<'_> {
                             attribute: Some(format!("\u{1}{attr}\u{1}{unit}")),
                             hide: None,
                             state_content: Vec::new(),
+                            tint: None,
                         };
                         let mut row = RowData::default();
                         fill_row(
@@ -1371,6 +1386,7 @@ impl Builder<'_> {
                         attribute: None,
                         hide: Some((true, false, false)),
                         state_content: Vec::new(),
+                        tint: None,
                     };
                     let mut row = RowData::default();
                     fill_row(
@@ -1450,6 +1466,7 @@ impl Builder<'_> {
                                 attribute: None,
                                 hide: None,
                                 state_content: Vec::new(),
+                                tint: None,
                             },
                         });
                 } else {
@@ -1889,6 +1906,7 @@ impl Builder<'_> {
                             attribute: None,
                             hide: None,
                             state_content: Vec::new(),
+                            tint: None,
                         },
                     });
             }
@@ -1944,6 +1962,7 @@ impl Builder<'_> {
                     )),
                     hide: None,
                     state_content: Vec::new(),
+                    tint: None,
                 };
                 let mut row = RowData {
                     kind: 5,
@@ -1996,6 +2015,7 @@ impl Builder<'_> {
             attribute: None,
             hide: None,
             state_content: Vec::new(),
+            tint: None,
         };
         self.push_row_spec(rows_model, spec, kind);
     }
@@ -2039,6 +2059,7 @@ impl Builder<'_> {
             attribute: None,
             hide: None,
             state_content: Vec::new(),
+            tint: None,
         };
         let mut row = RowData {
             kind,
@@ -2054,7 +2075,12 @@ impl Builder<'_> {
         row
     }
 
-    fn feature_data(&self, entity: &EntityRef, feature: &Feature) -> FeatureData {
+    fn feature_data(
+        &self,
+        entity: &EntityRef,
+        feature: &Feature,
+        color: Option<Rgb>,
+    ) -> FeatureData {
         let mut f = FeatureData::default();
         fill_feature(
             &mut f,
@@ -2069,6 +2095,13 @@ impl Builder<'_> {
             entity,
             self.ctx.store.get(&entity.entity_id),
             self.ctx.favorites,
+        );
+        fill_tint(
+            &mut f,
+            entity,
+            feature,
+            self.ctx.store.get(&entity.entity_id),
+            color,
         );
         f
     }
@@ -2206,6 +2239,12 @@ pub fn fill_row(
         }
     }
     row.pending = false;
+    if let Some(tint) = spec.tint {
+        row.tint = color(match tint {
+            Tint::Tile(c) => state_color::tile(id, st, c),
+            Tint::Badge(c) => state_color::badge(id, st, c),
+        });
+    }
     if let Some((hide_name, hide_state, hide_icon)) = spec.hide {
         if hide_name {
             row.name = SharedString::default();
@@ -2256,6 +2295,22 @@ pub fn fill_favorites(
         f.kind = ControlKind::None;
     }
     set_rows(&mut f.colors, colors);
+}
+
+/// A feature's colour, from the tile's `color` and the entity's state.
+pub fn fill_tint(
+    f: &mut FeatureData,
+    entity: &EntityRef,
+    feature: &Feature,
+    st: Option<&EntityState>,
+    tile_color: Option<Rgb>,
+) {
+    f.tint = color(state_color::feature(
+        feature,
+        &entity.entity_id,
+        st,
+        tile_color,
+    ));
 }
 
 pub fn fill_feature(
@@ -2707,6 +2762,7 @@ mod tests {
             attribute: None,
             hide: None,
             state_content: Vec::new(),
+            tint: None,
         };
         let mut row = RowData::default();
         fill_row(&mut row, &spec, Some(&st), &IconResolver::default(), None);
@@ -2737,6 +2793,7 @@ mod tests {
             attribute: None,
             hide: None,
             state_content: vec!["state".into(), "artist".into()],
+            tint: None,
         };
         let st = EntityState::new("Lumen").with_attr("artist", serde_json::json!("Tessellate"));
         let mut row = RowData::default();

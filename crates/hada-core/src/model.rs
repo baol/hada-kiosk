@@ -6,6 +6,7 @@
 //! it displays.
 
 use crate::lovelace::{Segment, Severity};
+use crate::state_color::Rgb;
 use crate::visibility::{self, Condition};
 pub use crate::weather::{ForecastType, WeatherDisplay};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,8 @@ pub struct Badge {
     pub show_name: bool,
     pub show_state: bool,
     pub show_icon: bool,
+    /// `color`: shown while the entity is active; `None` = its state's.
+    pub color: Option<Rgb>,
     /// What a tap does; `None` = not tappable.
     pub tap: Option<ActionSpec>,
     /// The badge is shown only while all of these are met.
@@ -140,6 +143,8 @@ pub enum CardKind {
         tap: Option<ActionSpec>,
         /// A tap on its icon (`icon_tap_action`); `None` = nothing.
         icon_tap: Option<ActionSpec>,
+        /// `color`: shown while the entity is active; `None` = its state's.
+        color: Option<Rgb>,
         /// `state_content`: what the second line shows, in order (`state`,
         /// `last_changed`, `last_updated` or attribute names); empty = the state.
         state_content: Vec<String>,

@@ -229,6 +229,7 @@ component FeatureRow {
         spacing: 8px;
         if root.feature.kind == ControlKind.toggle: ToggleBar {
             checked: root.feature.on;
+            tint: root.feature.tint;
             pending: root.feature.pending;
             enabled: root.feature.available;
             toggled => { Actions.action(root.feature.entity-id, ActionKind.toggle, 0, root.card-id); }
@@ -282,10 +283,10 @@ component FeatureRow {
             step: root.feature.step;
             unit: root.feature.unit;
             enabled: root.feature.available;
-            // As HA's cover-position feature: purple, filled by the closed part,
+            // As HA's cover-position feature: filled by the closed part,
             // a handle instead of the number (the state text has the position).
             inverted: root.feature.slider-kind == SliderKind.cover-position;
-            color: root.feature.slider-kind == SliderKind.cover-position ? Theme.cover : Theme.primary;
+            color: root.feature.tint;
             // Cover position (as in HA): a handle, no number.
             show-value: root.feature.slider-kind != SliderKind.cover-position;
             changed(v) => { Actions.slider(root.feature.entity-id, root.feature.slider-kind, v, root.card-id); }
@@ -426,6 +427,7 @@ component FeatureRow {
                 horizontal-stretch: 1;
                 accent: b.selected;
                 selected: b.selected;
+                tint: root.feature.tint;
                 enabled: root.feature.available;
                 clicked => {
                     if (root.feature.slider-kind == SliderKind.fan-percentage) {
@@ -455,8 +457,7 @@ component TileIcon {
     height: 40px;
     IconCircle {
         glyph: root.main.glyph;
-        active: root.main.active;
-        dim: root.main.unavailable;
+        tint: root.main.tint;
     }
     if root.card.icon-taps || root.main.tappable: TouchArea {
         // A little larger than the circle, for a finger.

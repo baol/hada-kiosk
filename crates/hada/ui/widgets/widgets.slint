@@ -26,18 +26,17 @@ export component Icon inherits Text {
 // Round icon badge, tinted when active.
 export component IconCircle {
     in property <string> glyph;
-    in property <bool> active;
-    in property <bool> dim;
+    in property <color> tint;
     in property <length> size: 40px;
     width: size;
     height: size;
     Rectangle {
         border-radius: root.size / 2;
-        background: root.active ? Theme.accent.with-alpha(0.18) : Theme.card-raised;
+        background: root.tint.with-alpha(0.2);
         Icon {
             glyph: root.glyph;
             size: root.size * 0.58;
-            color: root.dim ? Theme.text-faint : (root.active ? Theme.accent : Theme.text-dim);
+            color: root.tint;
         }
     }
 }
@@ -79,6 +78,7 @@ export component ToggleBar {
     in property <bool> checked;
     in property <bool> enabled: true;
     in property <bool> pending;
+    in property <color> tint: Theme.accent;
     callback toggled();
     height: 42px;
     horizontal-stretch: 1;
@@ -86,7 +86,7 @@ export component ToggleBar {
     min-width: 64px;
     track := Rectangle {
         border-radius: 10px;
-        background: root.checked ? Theme.accent.with-alpha(0.25) : Theme.track;
+        background: root.checked ? root.tint.with-alpha(0.25) : Theme.track;
         opacity: root.enabled ? 1 : 0.4;
         animate background { duration: 150ms; }
         knob := Rectangle {
@@ -95,13 +95,13 @@ export component ToggleBar {
             y: 4px;
             x: root.checked ? parent.width / 2 : 4px;
             border-radius: 7px;
-            background: root.pending ? Theme.warn : (root.checked ? Theme.accent : Theme.text-dim);
+            background: root.pending ? Theme.warn : (root.checked ? root.tint : Theme.text-dim);
             animate x { duration: 150ms; easing: ease-out; }
             Icon {
                 // As in HA: mdi:power when on, mdi:circle-outline when off.
                 glyph: root.checked ? "\u{F0425}" : "\u{F0766}";
                 size: 20px;
-                color: root.checked ? #3a2a00 : #ffffff;
+                color: root.pending || !root.checked ? #ffffff : Theme.on(root.tint);
             }
         }
     }
@@ -109,6 +109,14 @@ export component ToggleBar {
         enabled: root.enabled;
         clicked => { root.toggled(); }
     }
+}
+
+component SliderText inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-s;
+    font-weight: 600;
+    vertical-alignment: center;
+    horizontal-alignment: center;
 }
 
 // Horizontal slider that reports the value on release only.
@@ -133,6 +141,7 @@ export component ValueSlider {
     property <float> shown: root.dragging ? root.drag-value : root.value;
     property <float> value-frac: root.maximum > root.minimum ? clamp((root.shown - root.minimum) / (root.maximum - root.minimum), 0, 1) : 0;
     property <float> frac: root.inverted ? 1 - root.value-frac : root.value-frac;
+    property <string> value-text: root.unit == "%" ? round(root.value-frac * 100) + "%" : root.shown.to-fixed(root.decimals) + root.unit;
     property <int> decimals: root.step <= 0 || root.step >= 1 ? 0 : root.step >= 0.1 ? 1 : root.step >= 0.01 ? 2 : 3;
 
     function value-at(x: length) -> float {
@@ -167,13 +176,13 @@ export component ValueSlider {
         }
         // "%" shows the position in the range (a 0–1 volume reads 35%); any other
         // unit follows the value, with as many decimals as the step has.
-        if root.show-value: Text {
-            text: root.unit == "%" ? round(root.value-frac * 100) + "%" : root.shown.to-fixed(root.decimals) + root.unit;
-            color: Theme.text;
-            font-size: Theme.font-s;
-            font-weight: 600;
-            vertical-alignment: center;
-            horizontal-alignment: center;
+        if root.show-value: SliderText { text: root.value-text; }
+        // The part of it over a light fill, in a dark colour.
+        if root.show-value && Theme.on(root.color) != #ffffff: Rectangle {
+            x: 0;
+            width: fill.width;
+            clip: true;
+            SliderText { x: 0; width: track.width; text: root.value-text; color: Theme.on(root.color); }
         }
     }
     ta := TouchArea {
@@ -302,13 +311,14 @@ export component IconButton {
     in property <bool> compact;
     // The current choice of a row of buttons (a mode): tinted.
     in property <bool> selected;
+    in property <color> tint: Theme.primary;
     callback clicked();
     min-height: 44px;
     min-width: root.compact ? 48px : 72px;
     horizontal-stretch: root.compact ? 0 : 1;
     Rectangle {
         border-radius: 10px;
-        background: ta.pressed ? Theme.pressed : (root.selected ? Theme.primary.with-alpha(0.25) : Theme.card-raised);
+        background: ta.pressed ? Theme.pressed : (root.selected ? root.tint.with-alpha(0.25) : Theme.card-raised);
         opacity: root.enabled ? 1 : 0.4;
         HorizontalLayout {
             alignment: center;
@@ -319,7 +329,7 @@ export component IconButton {
             if root.glyph != "": Icon {
                 glyph: root.glyph;
                 size: 22px;
-                color: root.accent ? Theme.primary : Theme.text;
+                color: root.accent ? root.tint : Theme.text;
             }
             if root.label != "": Text {
                 text: root.label;
