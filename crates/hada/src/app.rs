@@ -100,6 +100,8 @@ pub struct App {
     favorites: hada_core::favorites::EntityOptions,
     /// Moves the graphs' time axes on.
     graph_timer: slint::Timer,
+    /// To the next moment a clock card reads differently.
+    clock_timer: slint::Timer,
     /// Entities whose graphs are to be redrawn, and the timer that does it: runs
     /// for `GRAPH_REDRAW` after each redraw.
     graphs_due: std::collections::HashSet<Arc<str>>,
@@ -214,6 +216,7 @@ impl App {
             areas: std::collections::HashMap::new(),
             favorites: Default::default(),
             graph_timer: slint::Timer::default(),
+            clock_timer: slint::Timer::default(),
             graphs_due: std::collections::HashSet::new(),
             graph_redraw: slint::Timer::default(),
             camera_timer: slint::Timer::default(),
@@ -733,6 +736,7 @@ impl App {
         } else if !has_graphs {
             self.graph_timer.stop();
         }
+        self.tick_clocks();
         let has_media = self.built.as_ref().is_some_and(|b| !b.media.is_empty());
         if has_media && !self.media_timer.running() {
             self.media_timer
@@ -864,6 +868,27 @@ impl App {
                 self.artwork_urls.remove(id);
                 self.artworks.remove(id);
             }
+        }
+    }
+
+    /// Set the clock and date cards to the time, and wait for the next change.
+    fn tick_clocks(&mut self) {
+        let now = hada_core::timefmt::now_unix();
+        let clocks = self.built.as_ref().map_or(&[][..], |b| &b.clocks);
+        for c in clocks {
+            if let Some(slot) = &c.slot {
+                slot.update(|l| build_ui::set_clock(&mut l.clock, &c.clock, self.locale, now));
+            }
+        }
+        let next = clocks.iter().map(|c| c.clock.next_change(now));
+        match next.min_by(f64::total_cmp) {
+            Some(wait) => self.clock_timer.start(
+                slint::TimerMode::SingleShot,
+                // Just after it: a timer a little early would find nothing new.
+                Duration::from_secs_f64(wait + 0.01),
+                || with_app(|app| app.tick_clocks()),
+            ),
+            None => self.clock_timer.stop(),
         }
     }
 
@@ -3899,6 +3924,36 @@ views:
 
         f.set_state("sensor.x", "21", json!({}));
         assert!(crate::headless::needs_drawing(), "a new value");
+    }
+
+    #[test]
+    fn clocks_show_the_time_and_go_on() {
+        let f = fixture(
+            "
+views:
+  - cards:
+      - { type: clock, time_zone: UTC, show_seconds: true }
+      - { type: clock, clock_style: analog, time_zone: UTC }
+",
+        );
+        let shown = |i: usize| {
+            let app = f.app.borrow();
+            let mut clock = Default::default();
+            let slot = app.built.as_ref().unwrap().clocks[i].slot.clone();
+            slot.unwrap().update(|l| clock = l.clock.clone());
+            clock
+        };
+        let first = shown(0);
+        assert_eq!((first.time.len(), first.seconds.len()), (5, 2));
+        assert!(!first.analog && shown(1).analog);
+        assert_eq!(shown(1).major_ticks.matches('M').count(), 12);
+        std::thread::sleep(Duration::from_millis(1100));
+        slint::platform::update_timers_and_animations();
+        assert_ne!(shown(0).seconds, first.seconds, "it goes on");
+        let second = shown(0).seconds;
+        std::thread::sleep(Duration::from_millis(1100));
+        slint::platform::update_timers_and_animations();
+        assert_ne!(shown(0).seconds, second, "and on");
     }
 
     #[test]

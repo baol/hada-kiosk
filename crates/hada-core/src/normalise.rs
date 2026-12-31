@@ -552,6 +552,22 @@ pub fn card(c: &CardConfig) -> CardNode {
                 grid_opts(c, SECTION_COLUMNS, None),
             )
         }
+        "clock" | "date" => match crate::clock::Clock::from_config(c) {
+            Some(clock) => {
+                let rows = clock.section_rows(c.title.is_some());
+                let mut grid = grid_opts(c, 6, Some(rows));
+                grid.rows = grid.rows.map(|r| r.max(rows));
+                (CardKind::Clock(clock), grid)
+            }
+            None => {
+                tracing::warn!("{raw_type} card: no such time zone");
+                let entities = Vec::new();
+                (
+                    CardKind::Unsupported { entities },
+                    grid_opts(c, SECTION_COLUMNS, Some(2)),
+                )
+            }
+        },
         "calendar" => {
             let entities = c
                 .entities
@@ -1371,6 +1387,27 @@ views:
             }
             _ => panic!("Kiosk should be a sections view"),
         }
+    }
+
+    #[test]
+    fn clock_cards() {
+        let yaml = "
+views:
+  - cards:
+      - { type: clock, title: Tokyo, time_zone: Asia/Tokyo, clock_size: large }
+      - { type: date }
+      - { type: clock, time_zone: Nowhere }
+";
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        assert!(matches!(&cards[0].kind, CardKind::Clock(c) if c.time.is_some()));
+        assert_eq!(cards[0].title.as_deref(), Some("Tokyo"));
+        assert_eq!((cards[0].grid.columns, cards[0].grid.rows), (6, Some(2)));
+        assert!(matches!(&cards[1].kind, CardKind::Clock(c) if c.time.is_none()));
+        assert_eq!(cards[1].grid.rows, Some(1));
+        assert!(matches!(cards[2].kind, CardKind::Unsupported { .. }));
     }
 
     #[test]

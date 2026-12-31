@@ -224,6 +224,8 @@ pub enum CardKind {
         /// `text_only`: without the card around it.
         text_only: bool,
     },
+    /// `clock` card, and the `date` card (a clock without the time).
+    Clock(crate::clock::Clock),
     /// `heading` card: a section title or subtitle, an icon and entity badges.
     Heading {
         text: String,
@@ -873,7 +875,9 @@ impl CardNode {
                 out.insert(b.entity.entity_id.clone());
                 b.visibility.iter().for_each(|c| c.collect_entities(out));
             }),
-            CardKind::Button { entity: None, .. } | CardKind::Markdown { .. } => {}
+            CardKind::Button { entity: None, .. }
+            | CardKind::Markdown { .. }
+            | CardKind::Clock(_) => {}
             CardKind::Area { controls, .. } => {
                 let only = controls.iter().flat_map(|c| &c.only).flatten();
                 out.extend(only.filter_map(|c| match c {
@@ -914,6 +918,7 @@ impl CardNode {
             } => header + 3,
             CardKind::Markdown { lines, .. } => header + lines.len() as u32,
             CardKind::Button { .. } => 2,
+            CardKind::Clock(c) => c.section_rows(self.title.is_some()),
             CardKind::Calendar { .. } => 8,
             CardKind::Weather {
                 show_current,

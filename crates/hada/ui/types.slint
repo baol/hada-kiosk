@@ -197,6 +197,25 @@ export struct GraphTimeline {
     segments: [GraphSegment],
 }
 
+// What a clock card (or a date card: `time` empty, not analog) shows.
+export struct ClockData {
+    time: string,           // "21:47"
+    seconds: string,        // empty = not shown
+    am-pm: string,
+    date: string,
+    size: int,              // 0 small, 1 medium, 2 large
+    // analog
+    analog: bool,
+    border: bool,
+    major-ticks: string,    // path in a 100 x 100 box
+    minor-ticks: string,
+    numbers: [string],      // from 12 on, empty = none there
+    hour: float,            // hands: degrees from 12, clockwise
+    minute: float,
+    second: float,
+    show-second: bool,
+}
+
 // kind: 0 tile, 1 entities, 2 glance, 3 sensor, 4 gauge, 6 markdown, 7 button, 8 placeholder,
 // 9 calendar, 10 weather, 11 media (rows[0].entity-id = the player), 12 map (artwork = the map),
 // 13 cover wall (tiles; subtitle = count; detail = empty-state text; min = minimum tile width)
@@ -205,6 +224,7 @@ export struct GraphTimeline {
 //    image (picture-entity); min = 2: title and the icons of rows[1..] over it (picture-glance))
 // 15 heading (rows[0] = text and icon, tappable = has a tap action; rows[1..] = entity badges)
 // 16 graph (plots, timelines, x-ticks, x-title; min = width of the y labels; detail = empty-state text)
+// 17 clock and date (clock; text-only = no background)
 export struct LeafCard {
     kind: int,
     raw-type: string,
@@ -267,6 +287,7 @@ export struct LeafCard {
     timelines: [GraphTimeline],
     x-ticks: [GraphTick],
     x-title: string,
+    clock: ClockData,
 }
 
 export struct CardData {

@@ -21,6 +21,8 @@ rustls-pki-types = "1"
 webpki-roots = "1"
 # Local UTC offset for forecast labels (already in the tree through Slint).
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Time zones by name, for clock cards that show another one.
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 # Binary dashboard cache: serde, compact, documented stable wire format.
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 # The markdown card, already in the tree through Slint.
