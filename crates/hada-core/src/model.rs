@@ -546,10 +546,15 @@ pub enum ModeList {
     /// `off` and `on`.
     HumidifierPower,
     HumidifierMode,
+    /// What a timer's buttons do (`restart` is `start` on a running one).
+    TimerAction,
+    /// Durations in seconds, from the timer's registry entry.
+    TimerPreset,
+    CounterAction,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 21] = [
+    const ALL: [ModeList; 24] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
@@ -571,6 +576,9 @@ impl ModeList {
         ModeList::WaterHeater,
         ModeList::HumidifierPower,
         ModeList::HumidifierMode,
+        ModeList::TimerAction,
+        ModeList::TimerPreset,
+        ModeList::CounterAction,
     ];
 
     /// A small number for the UI, and back.
@@ -973,7 +981,9 @@ impl Dashboard {
                             | Feature::CoverFavorites { .. }
                             | Feature::LockOpenDoor
                             | Feature::Modes {
-                                list: ModeList::Alarm | ModeList::LockCommand,
+                                list: ModeList::Alarm
+                                    | ModeList::LockCommand
+                                    | ModeList::TimerPreset,
                                 ..
                             }
                     )

@@ -403,6 +403,14 @@ pub fn mode_label(
     list: ModeList,
     mode: &str,
 ) -> String {
+    if let (ModeList::TimerPreset, Ok(s)) = (list, mode.parse::<u32>()) {
+        let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+        return match (h, m) {
+            (0, 0) => format!("{s} s"),
+            (0, _) => format!("{m}:{s:02}"),
+            _ => format!("{h}:{m:02}:{s:02}"),
+        };
+    }
     let t = translations.and_then(|t| match list {
         ModeList::Select => None,
         ModeList::Hvac | ModeList::WaterHeater => t.state(domain, None, mode),
@@ -436,6 +444,8 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::VacuumCommand | ModeList::MowerCommand | ModeList::ValveCommand => "Commands",
         ModeList::WaterHeater | ModeList::HumidifierMode => "Mode",
         ModeList::HumidifierPower => "State",
+        ModeList::TimerAction | ModeList::CounterAction => "Actions",
+        ModeList::TimerPreset => "Presets",
     }
     .into()
 }
@@ -2303,6 +2313,26 @@ pub fn fill_options(
     favorites: &hada_core::favorites::EntityOptions,
 ) {
     let id = &*entity.entity_id;
+    if let (
+        Feature::Modes {
+            list: ModeList::TimerPreset,
+            ..
+        },
+        Some(s),
+    ) = (feature, st)
+    {
+        let presets = favorites.modes(id, s, ModeList::TimerPreset, &[]);
+        if presets.is_empty() {
+            f.kind = ControlKind::None;
+        }
+        let buttons = presets.iter().map(|p| ModeButton {
+            label: mode_label(None, "timer", ModeList::TimerPreset, p).into(),
+            value: p.as_str().into(),
+            ..Default::default()
+        });
+        set_rows(&mut f.buttons, buttons.collect());
+        return;
+    }
     if let (Feature::Modes { list, .. }, Some(s)) = (feature, st) {
         for i in 0..f.buttons.row_count() {
             let Some(mut b) = f.buttons.row_data(i) else {
@@ -2435,6 +2465,10 @@ pub fn fill_feature(
             None => mode_list_name(translations, *list),
         }
         .into();
+        // A timer's presets come with the registry entries (`fill_options`).
+        if *list == ModeList::TimerPreset {
+            return;
+        }
         let buttons: Vec<ModeButton> = st
             .map(|s| domain::offered_modes(s, *list, only))
             .unwrap_or_default()

@@ -436,6 +436,9 @@ impl ModeList {
             | ModeList::VacuumCommand
             | ModeList::MowerCommand
             | ModeList::ValveCommand
+            | ModeList::TimerAction
+            | ModeList::TimerPreset
+            | ModeList::CounterAction
             | ModeList::HumidifierPower => "",
             ModeList::WaterHeater => "operation_list",
             ModeList::HumidifierMode => "available_modes",
@@ -468,6 +471,8 @@ impl ModeList {
             ModeList::VacuumFanSpeed | ModeList::VacuumCommand => "vacuum",
             ModeList::MowerCommand => "lawn_mower",
             ModeList::ValveCommand => "valve",
+            ModeList::TimerAction | ModeList::TimerPreset => "timer",
+            ModeList::CounterAction => "counter",
             ModeList::WaterHeater => "water_heater",
             ModeList::HumidifierPower | ModeList::HumidifierMode => "humidifier",
             ModeList::Source | ModeList::SoundMode => "media_player",
@@ -497,6 +502,7 @@ impl ModeList {
             ModeList::LockCommand | ModeList::VacuumCommand | ModeList::MowerCommand => None,
             ModeList::VacuumFanSpeed => Some("fan_speed"),
             ModeList::ValveCommand | ModeList::HumidifierPower => None,
+            ModeList::TimerAction | ModeList::TimerPreset | ModeList::CounterAction => None,
             // The current one is the state (see `mode_current`).
             ModeList::WaterHeater => Some("operation_mode"),
             ModeList::HumidifierMode => Some("mode"),
@@ -517,7 +523,12 @@ impl ModeList {
 pub fn mode_current(st: &EntityState, list: ModeList) -> Option<&str> {
     if matches!(
         list,
-        ModeList::LockCommand | ModeList::VacuumCommand | ModeList::MowerCommand
+        ModeList::LockCommand
+            | ModeList::VacuumCommand
+            | ModeList::MowerCommand
+            | ModeList::TimerAction
+            | ModeList::TimerPreset
+            | ModeList::CounterAction
     ) {
         return None;
     }
@@ -624,7 +635,11 @@ fn services(
     found.into_iter().flatten().map(str::to_string).collect()
 }
 
-/// Whether a command of a lock, vacuum or mower applies in its state.
+fn at_limit(st: &EntityState, attr: &str) -> bool {
+    st.attr_f64(attr).is_some_and(|l| st.state.parse() == Ok(l))
+}
+
+/// Whether a command of a lock, vacuum, mower, timer or counter applies in its state.
 pub fn command_applies(st: &EntityState, list: ModeList, command: &str) -> bool {
     let state = st.state.as_str();
     match (list, command) {
@@ -635,6 +650,10 @@ pub fn command_applies(st: &EntityState, list: ModeList, command: &str) -> bool 
         (ModeList::MowerCommand, "start_mowing") => supported(st) & 1 != 0 && state != "mowing",
         (ModeList::MowerCommand, "stop") => !matches!(state, "docked" | "idle"),
         (ModeList::MowerCommand, "dock") => state != "docked",
+        (ModeList::TimerAction, "pause") => state == "active",
+        (ModeList::TimerAction, "cancel" | "finish") => state != "idle",
+        (ModeList::CounterAction, "increment") => !at_limit(st, "maximum"),
+        (ModeList::CounterAction, "decrement") => !at_limit(st, "minimum"),
         _ => true,
     }
 }
@@ -656,6 +675,24 @@ pub fn offered_modes(st: &EntityState, list: ModeList, only: &[String]) -> Vec<S
     match list {
         ModeList::VacuumCommand => return vacuum_commands(st, only),
         ModeList::MowerCommand => return mower_commands(st, only),
+        ModeList::TimerAction => {
+            return services(only, &["start", "pause", "cancel"], |a| match a {
+                "start" if st.state == "active" => Some("restart"),
+                "start" => Some("start"),
+                "pause" => Some("pause"),
+                "cancel" => Some("cancel"),
+                "finish" => Some("finish"),
+                _ => None,
+            })
+        }
+        ModeList::CounterAction => {
+            return services(only, &["decrement", "reset", "increment"], |a| match a {
+                "decrement" => Some("decrement"),
+                "reset" => Some("reset"),
+                "increment" => Some("increment"),
+                _ => None,
+            })
+        }
         _ => {}
     }
     let all = mode_options(st, list);
@@ -849,7 +886,9 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
             Some(s)
                 if list.applies_to(domain)
                     && supported(s) & list.feature_bit() == list.feature_bit()
-                    && !offered_modes(s, *list, only).is_empty() =>
+                    // Presets are not in the state (crate::favorites).
+                    && (*list == ModeList::TimerPreset
+                        || !offered_modes(s, *list, only).is_empty()) =>
             {
                 match style {
                     ModeStyle::Icons => Control::ModeButtons,
