@@ -2,6 +2,7 @@
 //! rows up to date when states change.
 
 use crate::mdi;
+use crate::ClockData;
 use crate::MarkdownLine;
 use crate::{
     CardData, CardRow, ColumnData, ControlKind, FeatureData, LeafCard, ModeButton, RowData,
@@ -9,6 +10,7 @@ use crate::{
 };
 use hada_core::actions::{Action, EntityAction, ServiceCall};
 use hada_core::area::{self, AreaControl};
+use hada_core::clock::{Clock, Ticks};
 use hada_core::domain::{self, Control, SliderKind as CoreSliderKind};
 use hada_core::icons::IconResolver;
 use hada_core::markdown::{self, LineKind};
@@ -307,6 +309,8 @@ pub struct Built {
     pub weather: HashMap<Arc<str>, Vec<WeatherRef>>,
     /// Template → rows of the markdown cards showing it once rendered.
     pub templates: HashMap<Template, Vec<Rc<VecModel<RowData>>>>,
+    /// Clock and date cards: they change with the time.
+    pub clocks: Vec<ClockRef>,
     /// Media players shown in media cards (their progress bars tick while playing).
     pub media: Vec<Arc<str>>,
     pub maps: Vec<MapCard>,
@@ -328,6 +332,70 @@ impl Built {
     pub fn is_picture_entity(&self, id: &str) -> bool {
         self.pictures.iter().any(|(k, u)| &**k == id && u.is_none())
     }
+}
+
+pub struct ClockRef {
+    pub slot: Option<CardSlot>,
+    pub clock: Clock,
+}
+
+/// What a clock card shows at `now`; its face stays as it is in `data`.
+pub fn set_clock(data: &mut ClockData, clock: &Clock, locale: &Locale, now: f64) {
+    let shown = clock.show(locale, now);
+    data.time = shown.time.into();
+    data.seconds = shown.seconds.into();
+    data.am_pm = shown.am_pm.into();
+    data.date = shown.date.into();
+    data.hour = shown.hands.hour;
+    data.minute = shown.hands.minute;
+    // Not drawn, not changed: a hidden hand must not repaint the card.
+    data.second = if data.show_second {
+        shown.hands.second
+    } else {
+        0.0
+    };
+}
+
+/// The parts of a clock card that do not change with the time.
+fn clock_face(clock: &Clock) -> ClockData {
+    let mut data = ClockData {
+        size: clock.size as i32,
+        ..ClockData::default()
+    };
+    if let Some((time, face)) = clock.time.and_then(|t| Some((t, t.face?))) {
+        let labels = face.labels();
+        let (major, minor) = if labels.is_empty() {
+            (7.0, 4.0)
+        } else {
+            (3.0, 1.5)
+        };
+        let ticks = |every: usize, length: f32, skip: usize| -> String {
+            let at = |i: usize, r: f32| {
+                let (sin, cos) = (i as f32 * 6.0).to_radians().sin_cos();
+                format!("{:.2} {:.2}", 50.0 + r * sin, 50.0 - r * cos)
+            };
+            (0..60)
+                .step_by(every)
+                .filter(|i| skip == 0 || i % skip != 0)
+                .map(|i| format!("M {} L {} ", at(i, 49.0), at(i, 49.0 - length)))
+                .collect()
+        };
+        data.analog = true;
+        data.border = face.border;
+        data.show_second = time.seconds;
+        data.major_ticks = match face.ticks {
+            Ticks::None => String::new(),
+            Ticks::Quarter => ticks(15, major, 0),
+            Ticks::Hour | Ticks::Minute => ticks(5, major, 0),
+        }
+        .into();
+        if face.ticks == Ticks::Minute {
+            data.minor_ticks = ticks(1, minor, 5).into();
+        }
+        let labels: Vec<SharedString> = labels.into_iter().map(Into::into).collect();
+        data.numbers = ModelRc::new(VecModel::from(labels));
+    }
+    data
 }
 
 #[derive(Clone)]
@@ -376,6 +444,7 @@ struct Builder<'a> {
     weather: HashMap<Arc<str>, Vec<WeatherRef>>,
     area_buttons: Vec<Rc<AreaButton>>,
     templates: HashMap<Template, Vec<Rc<VecModel<RowData>>>>,
+    clocks: Vec<ClockRef>,
     media: Vec<Arc<str>>,
     maps: Vec<MapCard>,
     walls: Vec<WallCard>,
@@ -398,6 +467,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         weather: HashMap::new(),
         area_buttons: Vec::new(),
         templates: HashMap::new(),
+        clocks: Vec::new(),
         media: Vec::new(),
         maps: Vec::new(),
         walls: Vec::new(),
@@ -421,6 +491,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         weather: b.weather,
         area_buttons: b.area_buttons,
         templates: b.templates,
+        clocks: b.clocks,
         media: b.media,
         maps: b.maps,
         walls: b.walls,
@@ -1618,6 +1689,17 @@ impl Builder<'_> {
                         .into_iter()
                         .for_each(|r| rows_model.push(r)),
                 }
+            }
+            CardKind::Clock(clock) => {
+                leaf.kind = 17;
+                leaf.text_only = clock.no_background;
+                leaf.clock = clock_face(clock);
+                let now = hada_core::timefmt::now_unix();
+                set_clock(&mut leaf.clock, clock, self.ctx.locale, now);
+                self.clocks.push(ClockRef {
+                    slot,
+                    clock: clock.clone(),
+                });
             }
             CardKind::Button {
                 entity,

@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle, LastTap } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot, ForecastPlot, MarkdownLine } from "../types.slint";
+import { RowData, FeatureData, LeafCard, ClockData, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot, ForecastPlot, MarkdownLine } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
 export global Picker {
@@ -1849,6 +1849,147 @@ export component MarkdownCard inherits Card {
     }
 }
 
+// A hand of an analog clock: `angle` in degrees from 12, `length` of 100.
+component ClockHand inherits Path {
+    in property <float> angle;
+    in property <float> length;
+    viewbox-width: 100;
+    viewbox-height: 100;
+    stroke-line-cap: round;
+    commands: "M 50 50 L " + (50 + root.length * sin(root.angle * 1deg)) + " " + (50 - root.length * cos(root.angle * 1deg));
+}
+
+component ClockFace inherits Rectangle {
+    in property <ClockData> clock;
+    property <length> side: root.width;
+    property <length> number-size: root.clock.size == 0 ? 12px : root.clock.size == 1 ? 14px : 16px;
+    property <length> number-radius: root.side / 2 - root.number-size - 6px;
+    border-radius: root.side / 2;
+    border-width: root.clock.border ? 2px : 0px;
+    border-color: Theme.track;
+    Path {
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.text-faint;
+        stroke-width: 1px;
+        commands: root.clock.minor-ticks;
+    }
+    Path {
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.text-dim;
+        stroke-width: 2px;
+        commands: root.clock.major-ticks;
+    }
+    for n[i] in root.clock.numbers: Text {
+        width: 32px;
+        height: 20px;
+        x: root.side / 2 + root.number-radius * sin(i * 30deg) - self.width / 2;
+        y: root.side / 2 - root.number-radius * cos(i * 30deg) - self.height / 2;
+        text: n;
+        color: Theme.text;
+        font-size: root.number-size;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        width: root.side * 0.64;
+        x: (parent.width - self.width) / 2;
+        y: root.side * 0.68 - self.height / 2;
+        text: root.clock.date;
+        color: Theme.text-dim;
+        font-size: root.clock.size == 0 ? 10px : root.clock.size == 1 ? 13px : 16px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    ClockHand { angle: root.clock.hour; length: 25; stroke: Theme.text; stroke-width: 4px; }
+    if root.clock.show-second: ClockHand { angle: root.clock.second; length: 42; stroke: Theme.danger; stroke-width: 2px; }
+    ClockHand { angle: root.clock.minute; length: 35; stroke: Theme.text; stroke-width: 3px; }
+    Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Theme.text;
+    }
+}
+
+export component ClockCard inherits Card {
+    in property <LeafCard> card;
+    property <ClockData> clock: root.card.clock;
+    property <bool> small: root.clock.size == 0;
+    property <length> face: root.small ? 100px : root.clock.size == 1 ? 160px : 220px;
+    property <bool> digital: root.clock.time != "";
+    background: root.card.text-only ? transparent : Theme.card;
+    VerticalLayout {
+        padding: root.small ? 5px : 14px;
+        spacing: root.small ? 3px : 6px;
+        alignment: center;
+        if root.card.title != "": Text {
+            text: root.card.title;
+            color: Theme.text;
+            font-size: root.small ? 14px : root.clock.size == 1 ? 16px : 24px;
+            horizontal-alignment: center;
+            overflow: elide;
+            min-width: 0;
+            preferred-width: 0;
+        }
+        if root.digital: HorizontalLayout {
+            alignment: center;
+            spacing: root.small ? 4px : 8px;
+            // Digits have no descenders: the line is lower than the font's. The
+            // text keeps its own height, as it is clipped to it.
+            Rectangle {
+                height: digits.font-size * 0.85;
+                width: digits.preferred-width;
+                digits := Text {
+                    height: self.preferred-height;
+                    text: root.clock.time;
+                    color: Theme.text;
+                    font-size: root.small ? 24px : root.clock.size == 1 ? 48px : 64px;
+                    font-weight: 500;
+                }
+            }
+            if root.clock.seconds != "" || root.clock.am-pm != "": VerticalLayout {
+                alignment: center;
+                property <length> size: root.small ? 10px : root.clock.size == 1 ? 16px : 24px;
+                if root.clock.seconds != "": Text {
+                    text: root.clock.seconds;
+                    color: Theme.text-dim;
+                    font-size: parent.size;
+                }
+                if root.clock.am-pm != "": Text {
+                    text: root.clock.am-pm;
+                    color: Theme.text-dim;
+                    font-size: parent.size;
+                }
+            }
+        }
+        // Drawn smaller where the card is narrower than the face.
+        if root.clock.analog: Rectangle {
+            height: root.face;
+            min-width: 0;
+            preferred-width: root.face;
+            ClockFace {
+                width: min(root.face, parent.width);
+                height: self.width;
+                clock: root.clock;
+            }
+        }
+        if root.clock.date != "" && !root.clock.analog: Text {
+            text: root.clock.date;
+            color: root.digital ? Theme.text-dim : Theme.text;
+            font-size: root.digital ? (root.small ? 12px : root.clock.size == 1 ? 16px : 24px)
+                : (root.small ? 20px : root.clock.size == 1 ? 28px : 40px);
+            font-weight: root.digital ? 400 : 500;
+            horizontal-alignment: center;
+            overflow: elide;
+            min-width: 0;
+            preferred-width: 0;
+        }
+    }
+}
+
 export component ButtonCard inherits Card {
     in property <LeafCard> card;
     property <RowData> main: root.card.rows[0];
@@ -2144,6 +2285,7 @@ export component LeafCardView inherits VerticalLayout {
     if root.card.kind == 14: PictureCard { card: root.card; }
     if root.card.kind == 15: HeadingCard { card: root.card; }
     if root.card.kind == 16: GraphCard { card: root.card; }
+    if root.card.kind == 17: ClockCard { card: root.card; }
 }
 
 // A `grid` card: children in rows of `grid-columns` (positions from Rust).

@@ -29,14 +29,13 @@ back. A `navigation_path` to another dashboard does nothing.
 
 ## P2: less common cards and options
 
-### P2.1 Missing built-in cards — todo
+### P2.1 Missing built-in cards — partial
 Shown as a placeholder today, most used first:
 - `alarm-panel` (keypad, arm modes)
 - `todo-list` and `shopping-list`
 - `statistic` (one number from long-term statistics)
 - `logbook`
 - `entity-filter` (the entities card, filtered by state)
-- `clock`, `date`
 - `timer-list`, `alert`, `shortcut`
 - `humidifier`, `plant-status`, `distribution`
 - `picture-elements` (state icons, labels and actions over an image)
@@ -108,6 +107,11 @@ Shown as plain text today: tables (their cells one after another), images (the
 alt text), `<ha-alert>` (no coloured box), `<ha-qr-code>` and `<font color>`.
 An `<ha-icon>` is drawn only at the start of a line. Links are coloured but do
 nothing (P3.3).
+
+### P2.13 12 or 24 hours from the user's profile — todo
+hada writes times with 24 hours everywhere; only a clock card's own
+`time_format` changes that. HA follows the time format of the user's profile.
+- Done when: clocks, calendars, forecasts and graphs follow the profile.
 
 ## P3: looks, custom cards and the rest
 
