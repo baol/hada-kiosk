@@ -89,8 +89,14 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
 /// switch-like entity and runs a script, scene or button, so a tap does that.
 fn badge_tap(id: &str, tap: Option<&ActionConfig>) -> Option<ActionSpec> {
     let domain = domain::domain_of(id);
+    let runs = |a: &ActionSpec| {
+        matches!(
+            a.unconfirmed(),
+            ActionSpec::Toggle | ActionSpec::PerformAction { .. }
+        )
+    };
     match tap.and_then(action) {
-        Some(a @ (ActionSpec::Toggle | ActionSpec::PerformAction { .. })) => Some(a),
+        Some(a) if runs(&a) => Some(a),
         None | Some(ActionSpec::MoreInfo)
             if domain::is_toggleable(domain) || matches!(domain, "script" | "scene" | "button") =>
         {
@@ -219,9 +225,9 @@ pub fn card(c: &CardConfig) -> CardNode {
         "tile" => {
             let id = c.entity.clone().unwrap_or_default();
             let features: Vec<Feature> = c.features.iter().map(feature).collect();
-            let tap_toggles = match &c.icon_tap_action {
-                Some(a) => matches!(action(a), Some(ActionSpec::Toggle)),
-                None => domain::is_toggleable(domain::domain_of(&id)),
+            let tap = match &c.icon_tap_action {
+                Some(a) => action(a).filter(|a| *a.unconfirmed() == ActionSpec::Toggle),
+                None => domain::is_toggleable(domain::domain_of(&id)).then_some(ActionSpec::Toggle),
             };
             let vertical = c.vertical.unwrap_or(false);
             // HA's tile getGridOptions: one row per feature plus one when vertical,
@@ -241,7 +247,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     features,
                     hide_state: c.hide_state.unwrap_or(false),
                     vertical,
-                    tap_toggles,
+                    tap,
                     state_content: state_content(c.extra.get("state_content")),
                 },
                 grid,
@@ -395,7 +401,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     features,
                     hide_state: false,
                     vertical: true,
-                    tap_toggles: c.card_type == "light",
+                    tap: (c.card_type == "light").then_some(ActionSpec::Toggle),
                     state_content: Vec::new(),
                 },
                 grid,
@@ -882,6 +888,26 @@ fn modes(f: &FeatureConfig, list: ModeList, key: &str, default: ModeStyle) -> Fe
 }
 
 pub fn action(a: &ActionConfig) -> Option<ActionSpec> {
+    let spec = plain_action(a)?;
+    let asks = match &a.confirmation {
+        Some(serde_json::Value::Bool(ask)) => *ask,
+        Some(serde_json::Value::Object(_)) => true,
+        _ => false,
+    };
+    if !asks || matches!(spec, ActionSpec::MoreInfo | ActionSpec::None) {
+        return Some(spec);
+    }
+    let text = a
+        .confirmation
+        .as_ref()
+        .and_then(|c| c.get("text")?.as_str());
+    Some(ActionSpec::Confirm {
+        text: text.filter(|t| !t.trim().is_empty()).map(str::to_string),
+        action: Box::new(spec),
+    })
+}
+
+fn plain_action(a: &ActionConfig) -> Option<ActionSpec> {
     match a.action.as_deref()? {
         "more-info" => Some(ActionSpec::MoreInfo),
         "toggle" => Some(ActionSpec::Toggle),
@@ -985,6 +1011,57 @@ mod tests {
         assert_eq!(r(serde_json::json!("50%")), Some(0.5));
         assert_eq!(r(serde_json::json!(2)), Some(0.5));
         assert_eq!(r(serde_json::json!("nonsense")), None);
+    }
+
+    #[test]
+    fn actions_with_a_confirmation() {
+        let parse = |kind: &str, confirmation: serde_json::Value| {
+            action(&ActionConfig {
+                action: Some(kind.into()),
+                confirmation: Some(confirmation),
+                ..Default::default()
+            })
+        };
+        let asks = |text: Option<&str>| {
+            Some(ActionSpec::Confirm {
+                text: text.map(str::to_string),
+                action: Box::new(ActionSpec::Toggle),
+            })
+        };
+        use serde_json::json;
+        assert_eq!(parse("toggle", json!(true)), asks(None));
+        assert_eq!(parse("toggle", json!({})), asks(None));
+        assert_eq!(
+            parse(
+                "toggle",
+                json!({"text": "Sure?", "exemptions": [{"user": "a"}]})
+            ),
+            asks(Some("Sure?"))
+        );
+        assert_eq!(parse("toggle", json!({"text": " "})), asks(None));
+        assert_eq!(parse("toggle", json!(false)), Some(ActionSpec::Toggle));
+        assert_eq!(parse("toggle", json!(null)), Some(ActionSpec::Toggle));
+        // Nothing runs, so there is nothing to ask.
+        assert_eq!(parse("none", json!(true)), Some(ActionSpec::None));
+        assert_eq!(parse("more-info", json!(true)), Some(ActionSpec::MoreInfo));
+
+        // A badge keeps the question, and a tile whose icon toggles asks it too.
+        let sure = ActionConfig {
+            action: Some("toggle".into()),
+            confirmation: Some(json!(true)),
+            ..Default::default()
+        };
+        assert_eq!(badge_tap("switch.x", Some(&sure)), asks(None));
+        let tile = CardConfig {
+            card_type: "tile".into(),
+            entity: Some("switch.x".into()),
+            icon_tap_action: Some(sure),
+            ..Default::default()
+        };
+        let CardKind::Tile { tap, .. } = card(&tile).kind else {
+            panic!()
+        };
+        assert_eq!(tap, asks(None));
     }
 
     #[test]
@@ -1119,13 +1196,9 @@ mod tests {
         // Tile with cover features.
         let blind = cards.iter().find(|c| c.raw_type == "tile" && matches!(&c.kind, CardKind::Tile{entity,..} if &*entity.entity_id == "cover.kids_room_blind")).unwrap();
         match &blind.kind {
-            CardKind::Tile {
-                features,
-                tap_toggles,
-                ..
-            } => {
+            CardKind::Tile { features, tap, .. } => {
                 assert_eq!(features, &[Feature::CoverOpenClose, Feature::CoverPosition]);
-                assert!(!tap_toggles, "covers are not toggleable by tap");
+                assert!(tap.is_none(), "covers are not toggleable by tap");
             }
             _ => panic!(),
         }
@@ -1143,13 +1216,13 @@ mod tests {
             CardKind::Tile {
                 entity,
                 features,
-                tap_toggles,
+                tap,
                 ..
             } => {
                 assert_eq!(&*entity.entity_id, "select.apple_music_playlist");
                 assert_eq!(entity.name.as_deref(), Some("Playlist"));
                 assert_eq!(features, &[Feature::SelectOptions]);
-                assert!(!tap_toggles, "a tap lists the options instead");
+                assert!(tap.is_none(), "a tap lists the options instead");
             }
             other => panic!("expected a tile, got {other:?}"),
         }
@@ -1470,22 +1543,18 @@ views:
             CardKind::Tile {
                 features,
                 vertical,
-                tap_toggles,
+                tap,
                 ..
             } => {
                 assert_eq!(features[0], Feature::LightBrightness);
-                assert!(*vertical && *tap_toggles);
+                assert!(*vertical && tap.is_some());
             }
             k => panic!("{k:?}"),
         }
         match &cards[2].kind {
-            CardKind::Tile {
-                features,
-                tap_toggles,
-                ..
-            } => {
+            CardKind::Tile { features, tap, .. } => {
                 assert_eq!(features[0], Feature::TargetTemperature);
-                assert!(!*tap_toggles);
+                assert!(tap.is_none());
             }
             k => panic!("{k:?}"),
         }

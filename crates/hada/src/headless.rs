@@ -99,3 +99,12 @@ pub fn render_png(width: u32, height: u32, out: &Path) -> anyhow::Result<()> {
     window.hide()?;
     Ok(())
 }
+
+/// Tap the window, as a finger does.
+pub fn tap(window: &slint::Window, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+}

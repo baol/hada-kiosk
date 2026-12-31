@@ -208,6 +208,8 @@ pub struct ActionConfig {
     pub navigation_path: Option<String>,
     pub url_path: Option<String>,
     pub entity: Option<String>,
+    /// `true`, or an object with `text` and `exemptions`.
+    pub confirmation: Option<Value>,
 }
 
 #[derive(Debug)]

@@ -134,8 +134,9 @@ pub enum CardKind {
         features: Vec<Feature>,
         hide_state: bool,
         vertical: bool,
-        /// Tap on the tile body toggles the entity (HA default `icon_tap_action: toggle`).
-        tap_toggles: bool,
+        /// A tap on the tile's header: toggles the entity (HA's default
+        /// `icon_tap_action`), perhaps after a question; `None` = nothing.
+        tap: Option<ActionSpec>,
         /// `state_content`: what the second line shows, in order (`state`,
         /// `last_changed`, `last_updated` or attribute names); empty = the state.
         state_content: Vec<String>,
@@ -544,6 +545,22 @@ pub enum ActionSpec {
     Url(String),
     Assist,
     None,
+    /// `confirmation`: ask, and run the action only on a yes.
+    Confirm {
+        /// The configured question; `None` = one made from the action.
+        text: Option<String>,
+        action: Box<ActionSpec>,
+    },
+}
+
+impl ActionSpec {
+    /// The action itself, without the question before it.
+    pub fn unconfirmed(&self) -> &ActionSpec {
+        match self {
+            ActionSpec::Confirm { action, .. } => action.unconfirmed(),
+            other => other,
+        }
+    }
 }
 
 impl Dashboard {

@@ -103,6 +103,9 @@ struct Cli {
     /// --screenshot: images standing in for cover-wall covers (each URL gets one of them)
     #[arg(long, hide = true)]
     covers: Option<PathBuf>,
+    /// --screenshot: tap at `X,Y` (after scrolling), e.g. a button that asks for a confirmation
+    #[arg(long, hide = true)]
+    tap: Option<String>,
     /// --screenshot: scroll the view down by this many pixels
     #[arg(long, hide = true, default_value_t = 0.0)]
     scroll: f32,
@@ -236,6 +239,7 @@ fn main() -> anyhow::Result<()> {
             wall_search: cli.wall_search.as_deref(),
             covers: cli.covers.as_deref(),
             scroll: cli.scroll,
+            tap: cli.tap.as_deref(),
         };
         return screenshot(out, &cli.size, source, fixtures, view, &language);
     }
@@ -283,6 +287,7 @@ struct Fixtures<'a> {
     wall_search: Option<&'a str>,
     covers: Option<&'a Path>,
     scroll: f32,
+    tap: Option<&'a str>,
 }
 
 #[cfg(feature = "screenshot")]
@@ -309,6 +314,7 @@ fn screenshot(
         wall_search,
         covers,
         scroll,
+        tap,
     } = fixtures;
     let (w, h) = size
         .split_once('x')
@@ -469,6 +475,13 @@ fn screenshot(
     if scroll != 0.0 {
         hada::app::scroll_to(&ui, -scroll);
         headless::prerender(w, h)?;
+    }
+    if let Some(at) = tap {
+        let (x, y) = at
+            .split_once(',')
+            .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+            .context("--tap must look like 500,300")?;
+        headless::tap(ui.window(), x, y);
     }
     let queue = std::mem::take(&mut app.borrow_mut().cover_queue);
     if let Some(dir) = covers {

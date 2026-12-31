@@ -2,6 +2,11 @@ import "../../assets/materialdesignicons-webfont.ttf";
 import { Theme } from "../theme.slint";
 import { Track } from "../types.slint";
 
+// Where the last tap that may ask for a confirmation was, from the top of the window.
+export global LastTap {
+    in-out property <length> y;
+}
+
 // A Material Design Icons glyph.
 export component Icon inherits Text {
     in property <string> glyph;
@@ -64,7 +69,7 @@ export component ToggleSwitch {
     }
     TouchArea {
         enabled: root.enabled;
-        clicked => { root.toggled(); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; root.toggled(); }
     }
 }
 
@@ -326,7 +331,7 @@ export component IconButton {
     }
     ta := TouchArea {
         enabled: root.enabled;
-        clicked => { root.clicked(); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; root.clicked(); }
     }
 }
 

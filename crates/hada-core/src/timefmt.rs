@@ -315,6 +315,12 @@ pub struct Locale {
     pub all_day: &'static str,
     pub no_events: &'static str,
     pub loading: &'static str,
+    pub yes: &'static str,
+    pub no: &'static str,
+    /// The question before an action when the dashboard gives none.
+    pub ask_toggle: &'static str,
+    pub ask_run: &'static str,
+    pub ask_run_on: &'static str,
     /// Day-month-year order; `false` = month-day-year (en-US).
     pub dmy: bool,
 }
@@ -353,6 +359,11 @@ pub const LOCALE_EN: Locale = Locale {
     all_day: "All day",
     no_events: "No upcoming events",
     loading: "Loading…",
+    yes: "Yes",
+    no: "No",
+    ask_toggle: "Toggle {name}?",
+    ask_run: "Run {action}?",
+    ask_run_on: "Run {action} on {name}?",
     dmy: false,
 };
 
@@ -390,6 +401,11 @@ pub const LOCALE_IT: Locale = Locale {
     all_day: "Tutto il giorno",
     no_events: "Nessun evento in programma",
     loading: "Caricamento…",
+    yes: "Sì",
+    no: "No",
+    ask_toggle: "Commutare {name}?",
+    ask_run: "Eseguire {action}?",
+    ask_run_on: "Eseguire {action} su {name}?",
     dmy: true,
 };
 
@@ -427,6 +443,11 @@ pub const LOCALE_DE: Locale = Locale {
     all_day: "Ganztägig",
     no_events: "Keine anstehenden Termine",
     loading: "Lädt…",
+    yes: "Ja",
+    no: "Nein",
+    ask_toggle: "{name} umschalten?",
+    ask_run: "{action} ausführen?",
+    ask_run_on: "{action} für {name} ausführen?",
     dmy: true,
 };
 
@@ -458,6 +479,11 @@ pub const LOCALE_FR: Locale = Locale {
     all_day: "Toute la journée",
     no_events: "Aucun événement à venir",
     loading: "Chargement…",
+    yes: "Oui",
+    no: "Non",
+    ask_toggle: "Basculer {name} ?",
+    ask_run: "Exécuter {action} ?",
+    ask_run_on: "Exécuter {action} sur {name} ?",
     dmy: true,
 };
 
@@ -495,6 +521,11 @@ pub const LOCALE_ES: Locale = Locale {
     all_day: "Todo el día",
     no_events: "No hay eventos próximos",
     loading: "Cargando…",
+    yes: "Sí",
+    no: "No",
+    ask_toggle: "¿Alternar {name}?",
+    ask_run: "¿Ejecutar {action}?",
+    ask_run_on: "¿Ejecutar {action} en {name}?",
     dmy: true,
 };
 

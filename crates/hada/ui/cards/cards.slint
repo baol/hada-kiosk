@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle } from "../widgets/widgets.slint";
+import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle, LastTap } from "../widgets/widgets.slint";
 import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
@@ -13,6 +13,16 @@ export global Picker {
     // The list shown (hada_core::model::ModeList::index): 0 a select's options.
     in-out property <int> list;
     in-out property <int> current: -1;
+}
+
+// The question before an action with a `confirmation` (filled by Rust, drawn by AppWindow).
+export global Question {
+    in-out property <bool> open;
+    in-out property <string> text;
+    in-out property <string> yes;
+    in-out property <string> no;
+    // The tap was in the upper half: "yes" is in the lower one, away from the finger.
+    in-out property <bool> yes-below;
 }
 
 // Height of the window, for cards that need to know what is on screen.
@@ -29,6 +39,8 @@ export global Actions {
     callback open-select(entity-id: string, list: int);
     // A mode was chosen, in the picker or with a mode button.
     callback set-mode(entity-id: string, list: int, value: string);
+    // The answer to `Question`.
+    callback answer(yes: bool);
     // media-player-playback: the `index`th button of the player's row.
     callback media-button(entity-id: string, index: int);
     // light-color-favorites: the light's `index`th favourite colour.
@@ -502,7 +514,7 @@ export component TileCard inherits Card {
         width: parent.width;
         height: min(64px, parent.height);
         enabled: !root.main.unavailable;
-        clicked => { Actions.action(root.main.entity-id, ActionKind.toggle, 0, root.card.card-id); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action("tap", ActionKind.row-action, 0, root.card.card-id); }
     }
     // A select tile lists its options on a tap, as HA's more-info dialog would.
     if root.main.control == ControlKind.select: TouchArea {
@@ -1617,7 +1629,7 @@ export component ButtonCard inherits Card {
         }
     }
     ta := TouchArea {
-        clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
     }
 }
 
@@ -1666,7 +1678,7 @@ export component HeadingCard {
     }
     TouchArea {
         enabled: root.main.tappable;
-        clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
     }
 }
 
@@ -1687,7 +1699,7 @@ export component PictureCard inherits Card {
     }
     ta := TouchArea {
         enabled: root.main.active;
-        clicked => { Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
     }
     // picture-entity: the entity's name and state along the bottom.
     if root.card.min == 1 && root.card.rows.length > 1 && (root.card.show-name || root.card.show-state)
