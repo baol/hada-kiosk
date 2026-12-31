@@ -36,6 +36,7 @@ pub struct CoverPositions {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EntityOptions {
     pub colors: FavoriteColors,
+    /// Of covers and valves.
     pub covers: HashMap<String, CoverPositions>,
     /// Locks and alarms with a default code (the code itself is not kept):
     /// Home Assistant adds it to a call without one.
@@ -218,9 +219,10 @@ pub fn from_registry_entries(v: &Value) -> EntityOptions {
     };
     let covers = entries
         .iter()
-        .filter(|(id, e)| domain::domain_of(id) == "cover" && e.is_object())
+        .filter(|(id, e)| matches!(domain::domain_of(id), "cover" | "valve") && e.is_object())
         .map(|(id, e)| {
-            let list = |key: &str| positions(e.pointer(&format!("/options/cover/{key}")));
+            let domain = domain::domain_of(id);
+            let list = |key: &str| positions(e.pointer(&format!("/options/{domain}/{key}")));
             let c = CoverPositions {
                 position: list("favorite_positions"),
                 tilt: list("favorite_tilt_positions"),

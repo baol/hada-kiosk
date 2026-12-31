@@ -398,6 +398,7 @@ pub enum Feature {
     Toggle,
     CoverOpenClose,
     CoverPosition,
+    ValvePosition,
     CoverTilt,
     CoverTiltPosition,
     LightBrightness,
@@ -539,10 +540,16 @@ pub enum ModeList {
     VacuumCommand,
     /// The same for a lawn mower.
     MowerCommand,
+    /// The services `close_valve`, `stop_valve` and `open_valve`.
+    ValveCommand,
+    WaterHeater,
+    /// `off` and `on`.
+    HumidifierPower,
+    HumidifierMode,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 17] = [
+    const ALL: [ModeList; 21] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
@@ -560,6 +567,10 @@ impl ModeList {
         ModeList::VacuumFanSpeed,
         ModeList::VacuumCommand,
         ModeList::MowerCommand,
+        ModeList::ValveCommand,
+        ModeList::WaterHeater,
+        ModeList::HumidifierPower,
+        ModeList::HumidifierMode,
     ];
 
     /// A small number for the UI, and back.

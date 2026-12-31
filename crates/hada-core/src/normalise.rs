@@ -860,6 +860,17 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         "alarm-modes" => modes_as(f, ModeList::Alarm, "modes", ModeStyle::Icons),
         "vacuum-commands" => modes_as(f, ModeList::VacuumCommand, "commands", ModeStyle::Icons),
         "lawn-mower-commands" => modes_as(f, ModeList::MowerCommand, "commands", ModeStyle::Icons),
+        "valve-open-close" => modes_as(f, ModeList::ValveCommand, "", ModeStyle::Icons),
+        "humidifier-toggle" => modes_as(f, ModeList::HumidifierPower, "", ModeStyle::Icons),
+        "humidifier-modes" => modes(f, ModeList::HumidifierMode, "modes", ModeStyle::Dropdown),
+        "water-heater-operation-modes" => modes(
+            f,
+            ModeList::WaterHeater,
+            "operation_modes",
+            ModeStyle::Icons,
+        ),
+        "valve-position" => Feature::ValvePosition,
+        "valve-position-favorite" => Feature::CoverFavorites { tilt: false },
         "vacuum-fan-speed" => modes_as(
             f,
             ModeList::VacuumFanSpeed,

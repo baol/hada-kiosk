@@ -277,7 +277,7 @@ pub fn feature(f: &Feature, id: &str, st: Option<&EntityState>, color: Option<Rg
     let by_state = || st.and_then(|s| of_state(id, s));
     match f {
         // Not grey while closed: the slider would look disabled.
-        Feature::CoverPosition | Feature::CoverTiltPosition => color
+        Feature::CoverPosition | Feature::CoverTiltPosition | Feature::ValvePosition => color
             .or_else(|| match st {
                 Some(s) if s.state != "unavailable" => Some(BLUE),
                 _ => None,
@@ -289,7 +289,13 @@ pub fn feature(f: &Feature, id: &str, st: Option<&EntityState>, color: Option<Rg
         // What the thermostat or fan does, whatever the tile's colour.
         Feature::TargetTemperature
         | Feature::Modes {
-            list: ModeList::Hvac | ModeList::FanOscillate | ModeList::Alarm,
+            list:
+                ModeList::Hvac
+                | ModeList::FanOscillate
+                | ModeList::Alarm
+                | ModeList::ValveCommand
+                | ModeList::WaterHeater
+                | ModeList::HumidifierPower,
             ..
         } => by_state().unwrap_or_else(|| tile(id, st, color)),
         _ => tile(id, st, color),
