@@ -65,6 +65,30 @@ pub struct Badge {
     pub visibility: Vec<Condition>,
 }
 
+/// An entity beside a heading.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeadingBadge {
+    pub entity: EntityRef,
+    pub show_state: bool,
+    pub show_icon: bool,
+    pub color: HeadingColor,
+    /// As a tile's.
+    pub state_content: Vec<String>,
+    /// The badge is shown only while all of these are met.
+    pub visibility: Vec<Condition>,
+}
+
+/// The `color` of a heading's badge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HeadingColor {
+    /// The text's (HA's default).
+    Text,
+    /// `state`: the one of the entity's state.
+    State,
+    /// Shown while the entity is active.
+    Fixed(Rgb),
+}
+
 /// Reference to an entity with optional display overrides from the config.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EntityRef {
@@ -200,7 +224,7 @@ pub enum CardKind {
         /// `heading_style: subtitle` (smaller, dimmer) instead of `title`.
         subtitle: bool,
         icon: Option<String>,
-        badges: Vec<EntityRef>,
+        badges: Vec<HeadingBadge>,
         action: Option<ActionSpec>,
     },
     Button {
@@ -615,8 +639,13 @@ impl Dashboard {
             if !c.visibility.is_empty() {
                 f(&c.visibility);
             }
-            if let CardKind::Grid { cards, .. } = &c.kind {
-                cards.iter().for_each(|c| card(c, f));
+            match &c.kind {
+                CardKind::Grid { cards, .. } => cards.iter().for_each(|c| card(c, f)),
+                CardKind::Heading { badges, .. } => badges
+                    .iter()
+                    .filter(|b| !b.visibility.is_empty())
+                    .for_each(|b| f(&b.visibility)),
+                _ => {}
             }
         }
         for v in &self.views {
@@ -747,8 +776,9 @@ impl CardNode {
                     }),
                 }
             }
-            CardKind::Heading { badges, .. } => badges.iter().for_each(|e| {
-                out.insert(e.entity_id.clone());
+            CardKind::Heading { badges, .. } => badges.iter().for_each(|b| {
+                out.insert(b.entity.entity_id.clone());
+                b.visibility.iter().for_each(|c| c.collect_entities(out));
             }),
             CardKind::Button { entity: None, .. }
             | CardKind::Markdown { .. }
@@ -909,13 +939,20 @@ impl Dashboard {
     pub fn extra_attributes(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
         self.for_each_card(&mut |c| {
-            if let CardKind::Tile { state_content, .. } = &c.kind {
+            let mut add = |state_content: &[String]| {
                 out.extend(
                     state_content
                         .iter()
                         .filter(|n| !crate::domain::STATE_CONTENT_BUILTINS.contains(&n.as_str()))
                         .cloned(),
                 );
+            };
+            match &c.kind {
+                CardKind::Tile { state_content, .. } => add(state_content),
+                CardKind::Heading { badges, .. } => {
+                    badges.iter().for_each(|b| add(&b.state_content))
+                }
+                _ => {}
             }
         });
         out

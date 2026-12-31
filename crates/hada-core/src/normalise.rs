@@ -172,6 +172,28 @@ fn entity_ref(id: &str, name: &Option<String>, icon: &Option<String>) -> EntityR
 }
 
 /// A tile's `state_content`: one name or a list of them.
+fn heading_badge(b: &serde_json::Value) -> Option<HeadingBadge> {
+    let text = |k: &str| b.get(k).and_then(|v| v.as_str());
+    let shown = |k: &str| b.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
+    let id = b.as_str().or_else(|| text("entity"))?;
+    Some(HeadingBadge {
+        entity: EntityRef {
+            entity_id: id.into(),
+            name: text("name").map(str::to_string),
+            icon: text("icon").map(str::to_string),
+        },
+        show_state: shown("show_state"),
+        show_icon: shown("show_icon"),
+        color: match text("color") {
+            Some("state") => HeadingColor::State,
+            Some(c) => state_color::parse(c).map_or(HeadingColor::Text, HeadingColor::Fixed),
+            None => HeadingColor::Text,
+        },
+        state_content: state_content(b.get("state_content")),
+        visibility: visibility::parse_list(b.get("visibility"), None),
+    })
+}
+
 fn state_content(v: Option<&serde_json::Value>) -> Vec<String> {
     let names: Vec<String> = match v {
         Some(serde_json::Value::String(s)) => vec![s.clone()],
@@ -470,16 +492,9 @@ pub fn card(c: &CardConfig) -> CardNode {
         "heading" => {
             let text = |k: &str| c.extra.get(k).and_then(|v| v.as_str()).map(str::to_string);
             let badges = match c.extra.get("badges") {
-                Some(serde_json::Value::Array(items)) => items
-                    .iter()
-                    .filter_map(|b| match b {
-                        serde_json::Value::String(id) => Some(EntityRef::new(id)),
-                        serde_json::Value::Object(o) => {
-                            o.get("entity").and_then(|e| e.as_str()).map(EntityRef::new)
-                        }
-                        _ => None,
-                    })
-                    .collect(),
+                Some(serde_json::Value::Array(items)) => {
+                    items.iter().filter_map(heading_badge).collect()
+                }
                 _ => Vec::new(),
             };
             (
@@ -1530,7 +1545,16 @@ views:
                 text: "Living room".into(),
                 subtitle: false,
                 icon: Some("mdi:sofa".into()),
-                badges: vec![EntityRef::new("sensor.temp"), EntityRef::new("light.hall")],
+                badges: ["sensor.temp", "light.hall"]
+                    .map(|id| HeadingBadge {
+                        entity: EntityRef::new(id),
+                        show_state: true,
+                        show_icon: true,
+                        color: HeadingColor::Text,
+                        state_content: Vec::new(),
+                        visibility: Vec::new(),
+                    })
+                    .to_vec(),
                 action: None,
             }
         );

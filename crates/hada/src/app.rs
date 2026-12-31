@@ -2332,6 +2332,62 @@ views:
     }
 
     #[test]
+    fn heading_badges_follow_their_options() {
+        let f = fixture(
+            r##"
+views:
+  - cards:
+      - type: heading
+        heading: Room
+        badges:
+          - entity: input_boolean.x
+          - { entity: input_boolean.x, color: state, show_state: false }
+          - { entity: input_boolean.x, color: teal, show_icon: false }
+          - entity: sensor.t
+            name: Outside
+            icon: mdi:abacus
+            state_content: [name, state]
+            visibility: [{ condition: numeric_state, entity: sensor.limit, above: 5 }]
+"##,
+        );
+        // Icon shown, text, colour (none: that of the text).
+        let badges = || -> Vec<(bool, String, String)> {
+            let view = f.ui.get_views().row_data(0).unwrap();
+            let columns = view.rows.row_data(0).unwrap().sections;
+            let cards = columns.row_data(0).unwrap().rows.row_data(0).unwrap().cards;
+            let rows = cards.row_data(0).unwrap().leaf.rows;
+            let hex = |c: slint::Color| match c.alpha() {
+                0 => "-".to_string(),
+                _ => format!("{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue()),
+            };
+            rows.iter()
+                .skip(1)
+                .map(|r| (!r.glyph.is_empty(), r.state_text.into(), hex(r.tint)))
+                .collect()
+        };
+        let want = |rows: &[(bool, &str, &str)]| -> Vec<(bool, String, String)> {
+            rows.iter()
+                .map(|(icon, text, color)| (*icon, text.to_string(), color.to_string()))
+                .collect()
+        };
+        f.set_state("sensor.t", "21", json!({}));
+        f.set_state("sensor.limit", "3", json!({}));
+        let off = [(true, "Off", "-"), (true, "", "-"), (false, "Off", "-")];
+        assert_eq!(badges(), want(&off));
+        f.set_state("input_boolean.x", "on", json!({}));
+        f.set_state("sensor.limit", "9", json!({}));
+        let on = [
+            (true, "On", "-"),
+            (true, "", "ffc107"),
+            (false, "On", "009688"),
+            (true, "Outside · 21", "-"),
+        ];
+        assert_eq!(badges(), want(&on));
+        let ids = f.app.borrow().dashboard.as_ref().unwrap().entity_ids();
+        assert!(ids.contains("sensor.limit"), "{ids:?}");
+    }
+
+    #[test]
     fn a_tap_on_the_status_chip_refreshes_the_dashboard_when_connected() {
         let mut f = fixture(PANEL);
         refresh_on_status_tap(&f.ui);

@@ -5,7 +5,7 @@
 use serde_json::Value;
 
 use crate::domain::domain_of;
-use crate::model::{Feature, ModeList};
+use crate::model::{Feature, HeadingColor, ModeList};
 use crate::state::EntityState;
 
 pub type Rgb = [u8; 3];
@@ -258,6 +258,20 @@ pub fn badge(id: &str, st: Option<&EntityState>, color: Option<Rgb>) -> Rgb {
     card(id, st, color, false)
 }
 
+/// The colour of the icon of a heading's badge; `None`: the text's.
+pub fn heading_badge(id: &str, st: Option<&EntityState>, color: HeadingColor) -> Option<Rgb> {
+    let st = st?;
+    let active = active(domain_of(id), &st.state);
+    match color {
+        HeadingColor::Text => None,
+        HeadingColor::Fixed(c) => active.then_some(c),
+        HeadingColor::State => light_color(st)
+            .filter(|_| domain_of(id) == "light")
+            // An inactive state's grey is left out, as in HA.
+            .or_else(|| of_state(id, st).filter(|c| active || *c != GREY)),
+    }
+}
+
 /// The colour of a tile's feature: the tile's, with HA's exceptions.
 pub fn feature(f: &Feature, id: &str, st: Option<&EntityState>, color: Option<Rgb>) -> Rgb {
     let by_state = || st.and_then(|s| of_state(id, s));
@@ -405,6 +419,23 @@ mod tests {
         assert_eq!(of("person.a", "home"), "4caf50");
         assert_eq!(of("person.a", "Work"), "2196f3");
         assert_eq!(of("person.a", "not_home"), "9e9e9e");
+    }
+
+    #[test]
+    fn heading_badges_have_a_color_only_when_asked() {
+        let teal = HeadingColor::Fixed(parse("teal").unwrap());
+        let of = |id: &str, state: &str, color| {
+            heading_badge(id, Some(&st(state, json!({}))), color).map(hex)
+        };
+        assert_eq!(of("switch.a", "on", HeadingColor::Text), None);
+        let state = |id, s| of(id, s, HeadingColor::State);
+        assert_eq!(state("switch.a", "on").as_deref(), Some("ffc107"));
+        assert_eq!(state("switch.a", "off"), None);
+        assert_eq!(state("lock.a", "locked").as_deref(), Some("4caf50"));
+        assert_eq!(state("weather.a", "fog").as_deref(), Some("9e9e9e"));
+        assert_eq!(state("sensor.a", "21"), None);
+        assert_eq!(of("switch.a", "on", teal).as_deref(), Some("009688"));
+        assert_eq!(of("switch.a", "off", teal), None);
     }
 
     #[test]
