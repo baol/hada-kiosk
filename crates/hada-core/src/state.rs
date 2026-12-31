@@ -36,6 +36,9 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     // locks and alarms
     "code_format",
     "code_arm_required",
+    // water heaters and humidifiers
+    "operation_list",
+    "available_modes",
     // vacuums
     "fan_speed",
     "fan_speed_list",

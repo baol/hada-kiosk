@@ -417,6 +417,7 @@ impl ModeList {
             ModeList::FanDirection => Some(&["forward", "reverse"]),
             ModeList::FanOscillate => Some(&["no", "yes"]),
             ModeList::LockCommand => Some(&["lock", "unlock"]),
+            ModeList::HumidifierPower => Some(&["off", "on"]),
             _ => None,
         }
     }
@@ -433,7 +434,11 @@ impl ModeList {
             ModeList::Alarm
             | ModeList::LockCommand
             | ModeList::VacuumCommand
-            | ModeList::MowerCommand => "",
+            | ModeList::MowerCommand
+            | ModeList::ValveCommand
+            | ModeList::HumidifierPower => "",
+            ModeList::WaterHeater => "operation_list",
+            ModeList::HumidifierMode => "available_modes",
             ModeList::VacuumFanSpeed => "fan_speed_list",
             ModeList::Fan => "fan_modes",
             ModeList::Swing => "swing_modes",
@@ -462,6 +467,9 @@ impl ModeList {
             ModeList::LockCommand => "lock",
             ModeList::VacuumFanSpeed | ModeList::VacuumCommand => "vacuum",
             ModeList::MowerCommand => "lawn_mower",
+            ModeList::ValveCommand => "valve",
+            ModeList::WaterHeater => "water_heater",
+            ModeList::HumidifierPower | ModeList::HumidifierMode => "humidifier",
             ModeList::Source | ModeList::SoundMode => "media_player",
             _ => "climate",
         }
@@ -474,6 +482,7 @@ impl ModeList {
             ModeList::FanOscillate => 2,    // FanEntityFeature.OSCILLATE
             ModeList::FanDirection => 4,    // FanEntityFeature.DIRECTION
             ModeList::FanPreset => 8,       // FanEntityFeature.PRESET_MODE
+            ModeList::HumidifierMode => 1,  // HumidifierEntityFeature.MODES
             ModeList::VacuumFanSpeed => 32, // VacuumEntityFeature.FAN_SPEED
             ModeList::Source => 2048,       // MediaPlayerEntityFeature.SELECT_SOURCE
             ModeList::SoundMode => 65536,   // MediaPlayerEntityFeature.SELECT_SOUND_MODE
@@ -487,6 +496,10 @@ impl ModeList {
             ModeList::Select | ModeList::Hvac | ModeList::Alarm => None,
             ModeList::LockCommand | ModeList::VacuumCommand | ModeList::MowerCommand => None,
             ModeList::VacuumFanSpeed => Some("fan_speed"),
+            ModeList::ValveCommand | ModeList::HumidifierPower => None,
+            // The current one is the state (see `mode_current`).
+            ModeList::WaterHeater => Some("operation_mode"),
+            ModeList::HumidifierMode => Some("mode"),
             ModeList::Preset | ModeList::FanPreset => Some("preset_mode"),
             ModeList::FanDirection => Some("direction"),
             ModeList::FanOscillate => Some("oscillating"),
@@ -513,6 +526,16 @@ pub fn mode_current(st: &EntityState, list: ModeList) -> Option<&str> {
             Some(true) => "yes",
             _ => "no",
         });
+    }
+    if list == ModeList::WaterHeater {
+        return Some(&st.state);
+    }
+    if list == ModeList::ValveCommand {
+        return match st.state.as_str() {
+            "open" | "opening" | "closing" => Some("open_valve"),
+            "closed" => Some("close_valve"),
+            _ => None,
+        };
     }
     match list.current_attr() {
         None => Some(st.state.as_str()),
@@ -657,10 +680,19 @@ pub fn mode_options(st: &EntityState, list: ModeList) -> Vec<String> {
             .map(|(m, _)| m.to_string())
             .collect();
     }
+    if list == ModeList::ValveCommand {
+        // Stop only where HA has buttons and not a switch: the state is a guess.
+        let guess = st.attr_bool("assumed_state") == Some(true) || st.state == "unknown";
+        return [("close_valve", 2), ("stop_valve", 8), ("open_valve", 1)]
+            .iter()
+            .filter(|(m, bit)| supported(st) & bit != 0 && (guess || *m != "stop_valve"))
+            .map(|(m, _)| m.to_string())
+            .collect();
+    }
     if let Some(fixed) = list.fixed_options() {
         return fixed.iter().map(|m| m.to_string()).collect();
     }
-    match st.attributes.get(list.options_attr()) {
+    let mut modes: Vec<String> = match st.attributes.get(list.options_attr()) {
         Some(serde_json::Value::Array(a)) => a
             .iter()
             .filter_map(|v| match v {
@@ -670,7 +702,23 @@ pub fn mode_options(st: &EntityState, list: ModeList) -> Vec<String> {
             })
             .collect(),
         _ => Vec::new(),
+    };
+    if list == ModeList::WaterHeater {
+        // In HA's order, those it does not know last.
+        modes.sort_by_key(|m| {
+            const ORDER: [&str; 7] = [
+                "off",
+                "high_demand",
+                "performance",
+                "eco",
+                "heat_pump",
+                "gas",
+                "electric",
+            ];
+            ORDER.iter().position(|o| o == m).unwrap_or(ORDER.len())
+        });
     }
+    modes
 }
 
 fn number_slider(st: &EntityState) -> SliderSpec {
@@ -701,6 +749,12 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
     match feature {
         Feature::Toggle => Control::Toggle,
         Feature::CoverOpenClose | Feature::CoverTilt => Control::OpenCloseStop,
+        Feature::ValvePosition => match st {
+            Some(s) if domain == "valve" && supported(s) & 4 != 0 => {
+                feature_control(entity_id, &Feature::CoverPosition, st)
+            }
+            _ => Control::None,
+        },
         Feature::CoverPosition => Control::Slider(SliderSpec {
             kind: SliderKind::CoverPosition,
             min: 0.0,
@@ -880,6 +934,9 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
         // SET_POSITION (4) and SET_TILT_POSITION (128) in supported_features.
         Feature::CoverFavorites { tilt } => match st {
             Some(s) if domain == "cover" && supported(s) & if *tilt { 128 } else { 4 } != 0 => {
+                Control::PositionButtons
+            }
+            Some(s) if domain == "valve" && !tilt && supported(s) & 4 != 0 => {
                 Control::PositionButtons
             }
             _ => Control::None,

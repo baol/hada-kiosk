@@ -123,7 +123,8 @@ impl IconResolver {
     /// attribute icon for the other climate lists.
     pub fn mode_icon(&self, domain: &str, list: crate::model::ModeList, mode: &str) -> String {
         // The feature's own icons, not those of the entity in that state.
-        if list == crate::model::ModeList::Alarm {
+        use crate::model::ModeList;
+        if matches!(list, ModeList::Alarm | ModeList::HumidifierPower) {
             return builtin_mode_icon(list, mode).to_string();
         }
         let entry = self
@@ -178,6 +179,11 @@ fn builtin_mode_icon(list: crate::model::ModeList, mode: &str) -> &'static str {
         (crate::model::ModeList::MowerCommand, "pause") => "mdi:pause",
         (crate::model::ModeList::MowerCommand, "stop") => "mdi:stop",
         (crate::model::ModeList::MowerCommand, "dock") => "mdi:home-import-outline",
+        (crate::model::ModeList::ValveCommand, "close_valve") => "mdi:valve-closed",
+        (crate::model::ModeList::ValveCommand, "stop_valve") => "mdi:stop",
+        (crate::model::ModeList::ValveCommand, "open_valve") => "mdi:valve-open",
+        (crate::model::ModeList::HumidifierPower, "off") => "mdi:power",
+        (crate::model::ModeList::HumidifierPower, "on") => "mdi:water-percent",
         (crate::model::ModeList::FanOscillate, "yes") => "mdi:arrow-oscillating",
         (crate::model::ModeList::FanOscillate, "no") => "mdi:arrow-oscillating-off",
         _ => "mdi:circle-medium",

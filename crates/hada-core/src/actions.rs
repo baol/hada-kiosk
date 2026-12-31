@@ -194,6 +194,10 @@ impl EntityAction {
             Action::StopCover => ServiceCall::new("cover", "stop_cover", id),
             Action::OpenLock if domain == "lock" => ServiceCall::new("lock", "open", id),
             Action::OpenLock => return None,
+            Action::SetCoverPosition(p) if domain == "valve" => {
+                ServiceCall::new("valve", "set_valve_position", id)
+                    .with("position", json!(p.min(&100)))
+            }
             Action::SetCoverPosition(p) => ServiceCall::new("cover", "set_cover_position", id)
                 .with("position", json!(p.min(&100))),
             Action::SetCoverTilt(p) => ServiceCall::new("cover", "set_cover_tilt_position", id)
@@ -281,8 +285,22 @@ impl EntityAction {
                                 .with("fan_speed", json!(mode))
                         });
                     }
+                    ModeList::WaterHeater | ModeList::HumidifierMode => {
+                        let (service, field) = match list {
+                            ModeList::WaterHeater => ("set_operation_mode", "operation_mode"),
+                            _ => ("set_mode", "mode"),
+                        };
+                        return (domain == list.domain()).then(|| {
+                            ServiceCall::new(domain, service, id).with(field, json!(mode))
+                        });
+                    }
+                    ModeList::HumidifierPower => {
+                        let service = if mode == "on" { "turn_on" } else { "turn_off" };
+                        return (domain == list.domain())
+                            .then(|| ServiceCall::new(domain, service, id));
+                    }
                     // The mode is the service (see domain::offered_modes).
-                    ModeList::VacuumCommand | ModeList::MowerCommand => {
+                    ModeList::VacuumCommand | ModeList::MowerCommand | ModeList::ValveCommand => {
                         return (domain == list.domain())
                             .then(|| ServiceCall::new(domain, mode, id));
                     }

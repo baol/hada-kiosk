@@ -405,7 +405,7 @@ pub fn mode_label(
 ) -> String {
     let t = translations.and_then(|t| match list {
         ModeList::Select => None,
-        ModeList::Hvac => t.state(domain, None, mode),
+        ModeList::Hvac | ModeList::WaterHeater => t.state(domain, None, mode),
         _ => t.attribute_state(domain, list.current_attr()?, mode),
     });
     t.map_or_else(|| mode.to_string(), str::to_string)
@@ -433,7 +433,9 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::Alarm => "Mode",
         ModeList::LockCommand => "Lock",
         ModeList::VacuumFanSpeed => "Fan speed",
-        ModeList::VacuumCommand | ModeList::MowerCommand => "Commands",
+        ModeList::VacuumCommand | ModeList::MowerCommand | ModeList::ValveCommand => "Commands",
+        ModeList::WaterHeater | ModeList::HumidifierMode => "Mode",
+        ModeList::HumidifierPower => "State",
     }
     .into()
 }

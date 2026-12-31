@@ -2702,6 +2702,105 @@ views:
     }
 
     #[test]
+    fn valve_open_close() {
+        let mut f = one_feature("valve.y", "valve-open-close");
+        f.set_state("valve.y", "open", json!({ "supported_features": 11 }));
+        assert_eq!(feature_buttons(&f), ["close_valve", "[open_valve]"]);
+        f.draw();
+        f.calls();
+        f.tap(170.0, 96.0);
+        assert_eq!(f.calls(), ["valve.close_valve"]);
+        f.set_state("valve.y", "closed", json!({ "supported_features": 11 }));
+        assert_eq!(feature_buttons(&f), ["[close_valve]", "open_valve"]);
+        // Its state is a guess: also a stop button, as in HA.
+        let guess = json!({ "supported_features": 11, "assumed_state": true });
+        f.set_state("valve.y", "open", guess);
+        assert_eq!(
+            feature_buttons(&f),
+            ["close_valve", "stop_valve", "[open_valve]"]
+        );
+        f.set_state("valve.y", "open", json!({ "supported_features": 4 }));
+        assert!(feature_buttons(&f).is_empty(), "neither opens nor closes");
+    }
+
+    #[test]
+    fn valve_positions() {
+        let valve = |bits: u32| json!({ "supported_features": bits, "current_position": 25 });
+        let mut f = one_feature("valve.y", "valve-position-favorite");
+        f.set_state("valve.y", "open", valve(4));
+        assert_eq!(feature_buttons(&f), ["0", "[25]", "75", "100"]);
+        f.draw();
+        f.calls();
+        f.tap(300.0, 96.0);
+        assert_eq!(f.calls(), ["valve.set_valve_position"]);
+        options(
+            &f,
+            json!({ "valve.y": { "options": { "valve": { "favorite_positions": [40] } } } }),
+        );
+        assert_eq!(feature_buttons(&f), ["40"]);
+
+        let mut f = one_feature("valve.y", "valve-position");
+        f.set_state("valve.y", "open", valve(4));
+        assert_eq!(feature_buttons(&f), ["Slider: "]);
+        f.draw();
+        f.calls();
+        f.tap(224.0, 96.0);
+        assert_eq!(f.calls(), ["valve.set_valve_position"]);
+        f.set_state("valve.y", "open", valve(3));
+        assert!(feature_buttons(&f).is_empty(), "cannot be positioned");
+    }
+
+    #[test]
+    fn water_heater_modes() {
+        let mut f = one_feature("water_heater.y", "water-heater-operation-modes");
+        let heater = json!({ "operation_list": ["eco", "off", "electric"] });
+        f.set_state("water_heater.y", "eco", heater);
+        assert_eq!(
+            feature_buttons(&f),
+            ["off", "[eco]", "electric"],
+            "HA's order"
+        );
+        f.draw();
+        f.calls();
+        f.tap(150.0, 96.0);
+        assert_eq!(f.calls(), ["water_heater.set_operation_mode"]);
+    }
+
+    #[test]
+    fn humidifier_features() {
+        let mut f = one_feature("humidifier.y", "humidifier-toggle");
+        f.set_state("humidifier.y", "off", json!({}));
+        assert_eq!(feature_buttons(&f), ["[off]", "on"]);
+        f.draw();
+        f.calls();
+        f.tap(280.0, 96.0);
+        assert_eq!(f.calls(), ["humidifier.turn_on"]);
+        assert_eq!(
+            feature_buttons(&f),
+            ["[off]", "on"],
+            "not before HA says so"
+        );
+        f.set_state("humidifier.y", "on", json!({}));
+        f.tap(170.0, 96.0);
+        assert_eq!(f.calls(), ["humidifier.turn_off"]);
+
+        let f = one_feature("humidifier.y", "humidifier-modes");
+        let modes = |bits: u32| json!({ "supported_features": bits, "mode": "eco", "available_modes": ["eco", "sleep"] });
+        f.set_state("humidifier.y", "on", modes(1));
+        assert_eq!(feature_buttons(&f), ["Select: Mode: eco"]);
+        f.set_state("humidifier.y", "on", modes(0));
+        assert!(feature_buttons(&f).is_empty());
+        let set = Action::SetMode(ModeList::HumidifierMode, "sleep".into());
+        let call = EntityAction::new("humidifier.y", set)
+            .to_service_call()
+            .unwrap();
+        assert_eq!(
+            (call.service.as_str(), &call.service_data["mode"]),
+            ("set_mode", &json!("sleep"))
+        );
+    }
+
+    #[test]
     fn a_tap_on_the_status_chip_refreshes_the_dashboard_when_connected() {
         let mut f = fixture(PANEL);
         refresh_on_status_tap(&f.ui);
