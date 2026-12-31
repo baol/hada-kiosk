@@ -197,6 +197,9 @@ pub enum HaCommand {
         style: MapStyle,
         cache: Option<std::path::PathBuf>,
     },
+    /// Fetch the dashboard again on the open connection; shown if it changed.
+    /// Nothing when not connected: every connection starts with that check.
+    RefreshDashboard,
     /// Drop the connection and start over (re-fetches the dashboard).
     Reload,
     Shutdown,
@@ -427,7 +430,7 @@ where
                     }),
                     // The UI asks again when the dashboard is rebuilt on reconnecting.
                     Some(HaCommand::FetchCover { url, .. }) => emit(HaEvent::Cover { url, image: None }),
-                    Some(HaCommand::FetchArtwork { .. } | HaCommand::FetchMap { .. }) => {}
+                    Some(HaCommand::FetchArtwork { .. } | HaCommand::FetchMap { .. } | HaCommand::RefreshDashboard) => {}
                 },
             }
         }
@@ -619,9 +622,7 @@ where
         ),
         DashboardSource::Local(_) => None,
     };
-    let mut pending_dashboard: Option<u64> = None;
-    // Edited while being fetched: the answer may be from before that edit.
-    let mut dashboard_stale = false;
+    let mut refetch = Refetch::default();
 
     // --- icons, translations, light favourites (best effort) -----------------
     // Their results come in the main loop. Non-admin users may read entries.
@@ -712,11 +713,7 @@ where
                                 if let DashboardSource::Remote { url_path } = &cfg.source {
                                     if is_our_dashboard(&msg, url_path.as_deref()) {
                                         tracing::info!("dashboard edited in Home Assistant: checking");
-                                        if pending_dashboard.is_some() {
-                                            dashboard_stale = true;
-                                        } else {
-                                            pending_dashboard = Some(conn.send("lovelace/config", lovelace_fields(url_path)).await?);
-                                        }
+                                        refetch.ask(&mut conn, &cfg.source).await?;
                                     }
                                 }
                             }
@@ -725,8 +722,8 @@ where
                     }
                     "pong" => awaiting_pong = None,
                     "result" => {
-                        if msg.id.is_some() && msg.id == pending_dashboard {
-                            pending_dashboard = None;
+                        if msg.id.is_some() && msg.id == refetch.pending {
+                            refetch.pending = None;
                             if msg.success.unwrap_or(false) {
                                 let text = msg.result.as_deref().map_or("null", RawValue::get);
                                 if update_dashboard(cfg, dash, text, emit)? {
@@ -737,10 +734,8 @@ where
                             } else {
                                 tracing::warn!("reloading the dashboard failed: {:?}", msg.error);
                             }
-                            if std::mem::take(&mut dashboard_stale) {
-                                if let DashboardSource::Remote { url_path } = &cfg.source {
-                                    pending_dashboard = Some(conn.send("lovelace/config", lovelace_fields(url_path)).await?);
-                                }
+                            if std::mem::take(&mut refetch.again) {
+                                refetch.ask(&mut conn, &cfg.source).await?;
                             }
                         } else if let Some(t) = msg.id.and_then(|id| template_subs.get(&id)).filter(|_| !msg.success.unwrap_or(false)) {
                             // Refused at once (a syntax error): no events follow.
@@ -811,6 +806,10 @@ where
                 Some(HaCommand::Reload) => {
                     let _ = conn.tx.send(Message::Close(None)).await;
                     return Ok(SessionEnd::Reconnect);
+                }
+                Some(HaCommand::RefreshDashboard) => {
+                    tracing::info!("dashboard refresh asked for: checking");
+                    refetch.ask(&mut conn, &cfg.source).await?;
                 }
                 Some(HaCommand::CallService(call)) => {
                     let fields = serde_json::to_value(&call).unwrap_or(Value::Null);
@@ -994,6 +993,30 @@ fn lovelace_fields(url_path: &Option<String>) -> Value {
         fields["url_path"] = json!(p);
     }
     fields
+}
+
+/// Fetching the dashboard again on an open connection.
+#[derive(Default)]
+struct Refetch {
+    /// The request being answered.
+    pending: Option<u64>,
+    /// Asked again meanwhile: that answer may be from before the last edit.
+    again: bool,
+}
+
+impl Refetch {
+    async fn ask(&mut self, conn: &mut Conn, source: &DashboardSource) -> Result<(), SessionError> {
+        let DashboardSource::Remote { url_path } = source else {
+            return Ok(());
+        };
+        if self.pending.is_some() {
+            self.again = true;
+        } else {
+            let fields = lovelace_fields(url_path);
+            self.pending = Some(conn.send("lovelace/config", fields).await?);
+        }
+        Ok(())
+    }
 }
 
 /// `lovelace_updated` carries `{"url_path": ...}`. The default dashboard is null, or

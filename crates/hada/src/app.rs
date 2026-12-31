@@ -30,6 +30,17 @@ pub fn with_app(f: impl FnOnce(&mut App)) {
     });
 }
 
+/// Where the status chip opens no settings, a tap on it while connected checks the
+/// dashboard for changes.
+pub fn refresh_on_status_tap(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    ui.on_status_clicked(move || {
+        if weak.upgrade().is_some_and(|ui| ui.get_connected()) {
+            with_app(|app| app.refresh_dashboard());
+        }
+    });
+}
+
 /// Scroll the view on screen to `y` (negative downwards).
 pub fn scroll_to(ui: &AppWindow, y: f32) {
     ui.set_scroll_to(y);
@@ -266,6 +277,12 @@ impl App {
 
     pub fn ui(&self) -> Option<AppWindow> {
         self.ui.upgrade()
+    }
+
+    fn refresh_dashboard(&self) {
+        if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(HaCommand::RefreshDashboard);
+        }
     }
 
     fn set_status(&self, text: &str, connected: bool) {
@@ -1948,6 +1965,14 @@ views:
             std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
         }
 
+        /// Dashboard refreshes asked for by a tap on the status chip.
+        fn refreshes_on_status_tap(&mut self) -> usize {
+            self.commands();
+            self.ui.invoke_status_clicked();
+            let refresh = |c: &&HaCommand| matches!(c, HaCommand::RefreshDashboard);
+            self.commands().iter().filter(refresh).count()
+        }
+
         /// Tap a tile; the topic and item id published.
         fn play(&mut self, wall: usize, position: i32) -> (String, String) {
             self.commands();
@@ -1974,6 +1999,17 @@ views:
 
     fn published(topic: &str, id: &str) -> (String, String) {
         (topic.into(), id.into())
+    }
+
+    #[test]
+    fn a_tap_on_the_status_chip_refreshes_the_dashboard_when_connected() {
+        let mut f = fixture(PANEL);
+        refresh_on_status_tap(&f.ui);
+        assert_eq!(f.refreshes_on_status_tap(), 0, "not connected yet");
+        f.app.borrow_mut().handle(HaEvent::Connected {
+            ha_version: "2026.12.4".into(),
+        });
+        assert_eq!(f.refreshes_on_status_tap(), 1);
     }
 
     #[test]

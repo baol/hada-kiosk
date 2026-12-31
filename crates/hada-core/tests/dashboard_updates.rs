@@ -248,9 +248,13 @@ async fn cache_update_check_and_lovelace_updated() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(mock.commands(1, "lovelace/config").len(), 1);
 
-    // 4. An edit of ours that changed nothing: fetched, compared, nothing else.
+    // 4. An edit of ours that changed nothing, then a refresh asked for by hand:
+    //    fetched, compared, nothing else.
     edit_tx.send(None).unwrap();
     wait_for("refetch", || mock.commands(1, "lovelace/config").len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cmd_tx.send(HaCommand::RefreshDashboard).unwrap();
+    wait_for("refresh", || mock.commands(1, "lovelace/config").len() == 3).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut quiet = Vec::new();
     while let Ok(ev) = ev_rx.try_recv() {
