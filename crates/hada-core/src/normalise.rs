@@ -65,7 +65,7 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
             show_name: false,
             show_state: true,
             show_icon: true,
-            tap: badge_tap(id, None),
+            tap: entity_tap(id, None),
         }),
         BadgeConfig::Object(o) => {
             let id = o.entity.as_deref()?;
@@ -78,31 +78,44 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
                 show_name: o.show_name.unwrap_or(false),
                 show_state: o.show_state.unwrap_or(true),
                 show_icon: o.show_icon.unwrap_or(true),
-                tap: badge_tap(id, o.tap_action.as_ref()),
+                tap: entity_tap(id, o.tap_action.as_ref()),
             })
         }
     }
 }
 
-/// A badge's tap: the configured toggle or action. HA's default opens the
+/// The tap of a badge, tile or glance item: the configured toggle or action. HA's default opens the
 /// more-info dialog, which hada does not have; its main control toggles a
 /// switch-like entity and runs a script, scene or button, so a tap does that.
-fn badge_tap(id: &str, tap: Option<&ActionConfig>) -> Option<ActionSpec> {
+fn entity_tap(id: &str, tap: Option<&ActionConfig>) -> Option<ActionSpec> {
     let domain = domain::domain_of(id);
-    let runs = |a: &ActionSpec| {
-        matches!(
-            a.unconfirmed(),
-            ActionSpec::Toggle | ActionSpec::PerformAction { .. }
-        )
-    };
     match tap.and_then(action) {
-        Some(a) if runs(&a) => Some(a),
+        Some(a) if a.runs() => Some(a),
         None | Some(ActionSpec::MoreInfo)
             if domain::is_toggleable(domain) || matches!(domain, "script" | "scene" | "button") =>
         {
             Some(ActionSpec::Toggle)
         }
         _ => None,
+    }
+}
+
+/// A tile's taps, on its body and on its icon.
+fn tile_taps(id: &str, c: &CardConfig) -> (Option<ActionSpec>, Option<ActionSpec>) {
+    let body = c.tap_action.as_ref().and_then(action);
+    let configured = body.as_ref().is_some_and(|a| *a != ActionSpec::MoreInfo);
+    let tap = entity_tap(id, c.tap_action.as_ref());
+    match c.icon_tap_action.as_ref().and_then(action) {
+        // As in HA: an icon without an action is part of the tile.
+        Some(ActionSpec::None) if configured => (tap.clone(), tap),
+        Some(icon) => {
+            let icon = Some(icon).filter(ActionSpec::runs);
+            // Only the icon has an action: the whole tile takes it, or the lack of
+            // one, instead of a default nobody chose.
+            (if configured { tap } else { icon.clone() }, icon)
+        }
+        None if domain::is_toggleable(domain::domain_of(id)) => (tap, Some(ActionSpec::Toggle)),
+        None => (tap.clone(), tap),
     }
 }
 
@@ -225,10 +238,7 @@ pub fn card(c: &CardConfig) -> CardNode {
         "tile" => {
             let id = c.entity.clone().unwrap_or_default();
             let features: Vec<Feature> = c.features.iter().map(feature).collect();
-            let tap = match &c.icon_tap_action {
-                Some(a) => action(a).filter(|a| *a.unconfirmed() == ActionSpec::Toggle),
-                None => domain::is_toggleable(domain::domain_of(&id)).then_some(ActionSpec::Toggle),
-            };
+            let (tap, icon_tap) = tile_taps(&id, c);
             let vertical = c.vertical.unwrap_or(false);
             // HA's tile getGridOptions: one row per feature plus one when vertical,
             // at least 3 columns when vertical and 6 otherwise.
@@ -248,6 +258,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     hide_state: c.hide_state.unwrap_or(false),
                     vertical,
                     tap,
+                    icon_tap,
                     state_content: state_content(c.extra.get("state_content")),
                 },
                 grid,
@@ -271,20 +282,22 @@ pub fn card(c: &CardConfig) -> CardNode {
             )
         }
         "glance" => {
-            let items = c
+            let (items, taps) = c
                 .entities
                 .iter()
                 .filter_map(|e| match e {
-                    EntityRowConfig::Id(id) => Some(EntityRef::new(id)),
-                    EntityRowConfig::Row(r) => r
-                        .entity
-                        .as_deref()
-                        .map(|id| entity_ref(id, &r.name, &r.icon)),
+                    EntityRowConfig::Id(id) => Some((EntityRef::new(id), entity_tap(id, None))),
+                    EntityRowConfig::Row(r) => {
+                        let id = r.entity.as_deref()?;
+                        let tap = entity_tap(id, r.tap_action.as_ref());
+                        Some((entity_ref(id, &r.name, &r.icon), tap))
+                    }
                 })
-                .collect();
+                .unzip();
             (
                 CardKind::Glance {
                     items,
+                    taps,
                     show_name: c.show_name.unwrap_or(true),
                     show_icon: c.show_icon.unwrap_or(true),
                     show_state: c.show_state.unwrap_or(true),
@@ -402,6 +415,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     hide_state: false,
                     vertical: true,
                     tap: (c.card_type == "light").then_some(ActionSpec::Toggle),
+                    icon_tap: (c.card_type == "light").then_some(ActionSpec::Toggle),
                     state_content: Vec::new(),
                 },
                 grid,
@@ -1051,17 +1065,93 @@ mod tests {
             confirmation: Some(json!(true)),
             ..Default::default()
         };
-        assert_eq!(badge_tap("switch.x", Some(&sure)), asks(None));
+        assert_eq!(entity_tap("switch.x", Some(&sure)), asks(None));
         let tile = CardConfig {
             card_type: "tile".into(),
             entity: Some("switch.x".into()),
             icon_tap_action: Some(sure),
             ..Default::default()
         };
-        let CardKind::Tile { tap, .. } = card(&tile).kind else {
+        let CardKind::Tile { icon_tap, .. } = card(&tile).kind else {
             panic!()
         };
-        assert_eq!(tap, asks(None));
+        assert_eq!(icon_tap, asks(None));
+    }
+
+    #[test]
+    fn tile_and_glance_taps() {
+        let yaml = r#"
+views:
+  - cards:
+      - type: tile
+        entity: script.water
+        tap_action: { action: perform-action, perform_action: script.turn_on }
+      - type: tile
+        entity: switch.pump
+        tap_action: { action: toggle, confirmation: true }
+        icon_tap_action: { action: more-info }
+      - { type: tile, entity: switch.pump }
+      - type: tile
+        entity: switch.pump
+        icon_tap_action: { action: none }
+      - type: tile
+        entity: switch.pump
+        icon_tap_action: { action: more-info }
+      - type: tile
+        entity: switch.pump
+        tap_action: { action: none }
+      - { type: tile, entity: scene.evening }
+      - { type: tile, entity: sensor.t }
+      - type: glance
+        entities:
+          - switch.pump
+          - entity: switch.pump
+            tap_action: { action: none }
+          - entity: sensor.t
+            tap_action: { action: perform-action, perform_action: script.water }
+          - entity: switch.pump
+            tap_action: { action: toggle, confirmation: true }
+"#;
+        let d = normalise(&LovelaceConfig::from_yaml_str(yaml).unwrap());
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        let show = |a: &Option<ActionSpec>| match a {
+            None => "-".to_string(),
+            Some(ActionSpec::Confirm { action, .. }) => format!("ask {action:?}"),
+            Some(ActionSpec::PerformAction {
+                domain, service, ..
+            }) => format!("{domain}.{service}"),
+            Some(other) => format!("{other:?}"),
+        };
+        let tiles: Vec<[String; 2]> = cards
+            .iter()
+            .filter_map(|c| match &c.kind {
+                CardKind::Tile { tap, icon_tap, .. } => Some([show(tap), show(icon_tap)]),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            tiles,
+            [
+                // An icon with no action of its own is part of the tile.
+                ["script.turn_on", "script.turn_on"],
+                // more-info on the icon was chosen: it must not toggle unasked.
+                ["ask Toggle", "-"],
+                ["Toggle", "Toggle"],
+                // Toggling was turned off, whichever way it is written.
+                ["-", "-"],
+                ["-", "-"],
+                ["-", "Toggle"],
+                ["Toggle", "Toggle"],
+                ["-", "-"],
+            ]
+        );
+        let CardKind::Glance { taps, .. } = &cards[8].kind else {
+            panic!()
+        };
+        let taps: Vec<String> = taps.iter().map(show).collect();
+        assert_eq!(taps, ["Toggle", "-", "script.water", "ask Toggle"]);
     }
 
     #[test]
@@ -1070,22 +1160,22 @@ mod tests {
             action: Some(a.into()),
             ..Default::default()
         };
-        assert_eq!(badge_tap("script.bed", None), Some(ActionSpec::Toggle));
+        assert_eq!(entity_tap("script.bed", None), Some(ActionSpec::Toggle));
         assert_eq!(
-            badge_tap("scene.x", Some(&cfg("more-info"))),
+            entity_tap("scene.x", Some(&cfg("more-info"))),
             Some(ActionSpec::Toggle)
         );
         assert_eq!(
-            badge_tap("switch.x", Some(&cfg("toggle"))),
+            entity_tap("switch.x", Some(&cfg("toggle"))),
             Some(ActionSpec::Toggle)
         );
-        assert_eq!(badge_tap("sensor.t", None), None);
+        assert_eq!(entity_tap("sensor.t", None), None);
         assert_eq!(
-            badge_tap("input_boolean.radio2", None),
+            entity_tap("input_boolean.radio2", None),
             Some(ActionSpec::Toggle)
         );
-        assert_eq!(badge_tap("lock.door", None), None);
-        assert_eq!(badge_tap("script.bed", Some(&cfg("none"))), None);
+        assert_eq!(entity_tap("lock.door", None), None);
+        assert_eq!(entity_tap("script.bed", Some(&cfg("none"))), None);
     }
 
     #[test]

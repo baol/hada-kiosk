@@ -39,7 +39,7 @@ export struct RowData {
     action-name: string,
     grid-row: int,
     grid-col: int,
-    tappable: bool,         // badge: a tap runs its action
+    tappable: bool,         // badge, glance item, tile: a tap runs its action
 }
 
 // One mode of a mode feature shown as buttons (`style: icons`).
@@ -191,7 +191,7 @@ export struct LeafCard {
     progress-text: string,  // "1:02 / 3:45"
     card-id: int,
     header-toggle: int,     // -1 none, 0 off, 1 on
-    tap-toggles: bool,
+    icon-taps: bool,        // tile: a tap on the icon runs its own action (rows[0].tappable: the tile's)
     markers: [MapMarker],   // map
     tiles: [WallTile],      // cover wall
     can-search: bool,       // cover wall: show the search box

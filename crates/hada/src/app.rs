@@ -1792,14 +1792,11 @@ impl App {
                 .as_ref()
                 .and_then(|b| b.cards.get(card_id as usize))
             {
-                let runs = |spec: &ActionSpec| {
-                    matches!(
-                        spec.unconfirmed(),
-                        ActionSpec::Toggle | ActionSpec::PerformAction { .. }
-                    )
-                };
                 let tap = ctx.row_actions.get(entity_id);
-                if let Some(tap) = tap.filter(|t| t.spec.as_ref().is_some_and(runs)).cloned() {
+                if let Some(tap) = tap
+                    .filter(|t| t.spec.as_ref().is_some_and(ActionSpec::runs))
+                    .cloned()
+                {
                     self.run_tap(&tap);
                     return;
                 }
@@ -2125,7 +2122,7 @@ views:
         let mut f = fixture(ASKING);
         for (key, kind, question) in [
             ("input_boolean.x", ActionKind::Toggle, "Toggle Row?"),
-            ("tap", ActionKind::RowAction, "Toggle x?"),
+            ("icon", ActionKind::RowAction, "Toggle x?"),
         ] {
             assert_eq!(f.ask(key, kind), question);
             assert!(f.answer(false).is_empty());
@@ -2176,6 +2173,39 @@ views:
         f.draw();
         f.tap(500.0, 150.0);
         assert_eq!(f.calls(), ["script.water"]);
+    }
+
+    #[test]
+    fn taps_on_a_tile_its_icon_and_glance_items() {
+        let mut f = fixture(
+            r#"
+views:
+  - type: panel
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: tile
+            entity: input_boolean.x
+            tap_action: { action: perform-action, perform_action: script.water }
+          - type: glance
+            entities:
+              - entity: input_boolean.x
+                tap_action: { action: none }
+              - entity: input_boolean.x
+                tap_action: { action: perform-action, perform_action: script.water }
+"#,
+        );
+        f.draw();
+        f.calls();
+        // Both cards are 172 px wide from x = 116; the tile is 64 px high.
+        f.tap(230.0, 44.0);
+        assert_eq!(f.calls(), ["script.water"], "the tile");
+        f.tap(148.0, 44.0);
+        assert_eq!(f.calls(), ["input_boolean.toggle"], "its icon");
+        f.tap(164.0, 130.0);
+        assert!(f.calls().is_empty(), "an item with no action");
+        f.tap(240.0, 130.0);
+        assert_eq!(f.calls(), ["script.water"], "an item with its own");
     }
 
     #[test]
