@@ -534,10 +534,15 @@ pub enum ModeList {
     Alarm,
     /// `lock` and `unlock`: commands, none is the current one.
     LockCommand,
+    VacuumFanSpeed,
+    /// The services behind a vacuum's buttons (see domain::vacuum_commands).
+    VacuumCommand,
+    /// The same for a lawn mower.
+    MowerCommand,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 14] = [
+    const ALL: [ModeList; 17] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
@@ -552,6 +557,9 @@ impl ModeList {
         ModeList::FanOscillate,
         ModeList::Alarm,
         ModeList::LockCommand,
+        ModeList::VacuumFanSpeed,
+        ModeList::VacuumCommand,
+        ModeList::MowerCommand,
     ];
 
     /// A small number for the UI, and back.

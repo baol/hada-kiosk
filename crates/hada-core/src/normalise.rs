@@ -856,15 +856,16 @@ pub fn feature(f: &FeatureConfig) -> Feature {
             style: ModeStyle::Icons,
             only: Vec::new(),
         },
-        "alarm-modes" => match modes(f, ModeList::Alarm, "modes", ModeStyle::Icons) {
-            // Always buttons in HA.
-            Feature::Modes { list, only, .. } => Feature::Modes {
-                list,
-                style: ModeStyle::Icons,
-                only,
-            },
-            other => other,
-        },
+        // These have no `style:` in HA.
+        "alarm-modes" => modes_as(f, ModeList::Alarm, "modes", ModeStyle::Icons),
+        "vacuum-commands" => modes_as(f, ModeList::VacuumCommand, "commands", ModeStyle::Icons),
+        "lawn-mower-commands" => modes_as(f, ModeList::MowerCommand, "commands", ModeStyle::Icons),
+        "vacuum-fan-speed" => modes_as(
+            f,
+            ModeList::VacuumFanSpeed,
+            "fan_speeds",
+            ModeStyle::Dropdown,
+        ),
         "lock-commands" => Feature::Modes {
             list: ModeList::LockCommand,
             style: ModeStyle::Icons,
@@ -932,20 +933,30 @@ fn dropdown(f: &FeatureConfig, list: ModeList, key: &str) -> Feature {
 
 /// A climate mode feature: `style` (as in HA: hvac modes default to icons,
 /// the others to a dropdown) and the modes it names under `key`.
+/// A mode feature that is always shown in the same way.
+fn modes_as(f: &FeatureConfig, list: ModeList, key: &str, style: ModeStyle) -> Feature {
+    let only = names(f, key);
+    Feature::Modes { list, style, only }
+}
+
+/// The names listed under a key of the feature, if any.
+fn names(f: &FeatureConfig, key: &str) -> Vec<String> {
+    match f.extra.get(key) {
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn modes(f: &FeatureConfig, list: ModeList, key: &str, default: ModeStyle) -> Feature {
     let style = match f.style.as_deref() {
         Some("icons") => ModeStyle::Icons,
         Some("dropdown") => ModeStyle::Dropdown,
         _ => default,
     };
-    let only = match f.extra.get(key) {
-        Some(serde_json::Value::Array(a)) => a
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect(),
-        _ => Vec::new(),
-    };
-    Feature::Modes { list, style, only }
+    modes_as(f, list, key, style)
 }
 
 pub fn action(a: &ActionConfig) -> Option<ActionSpec> {

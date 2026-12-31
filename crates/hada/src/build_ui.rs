@@ -432,6 +432,8 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::FanOscillate => "Oscillation",
         ModeList::Alarm => "Mode",
         ModeList::LockCommand => "Lock",
+        ModeList::VacuumFanSpeed => "Fan speed",
+        ModeList::VacuumCommand | ModeList::MowerCommand => "Commands",
     }
     .into()
 }

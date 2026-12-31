@@ -2629,6 +2629,79 @@ views:
     }
 
     #[test]
+    fn vacuum_commands() {
+        let mut f = one_feature("vacuum.y", "vacuum-commands");
+        // PAUSE, STOP, RETURN_HOME, LOCATE, STATE, START
+        let robot = json!({ "supported_features": 4 + 8 + 16 + 512 + 4096 + 8192 });
+        f.set_state("vacuum.y", "docked", robot.clone());
+        assert_eq!(feature_buttons(&f), ["start", "stop", "return_to_base"]);
+        assert_eq!(enabled(&f), [true, false, true]);
+        f.draw();
+        f.calls();
+        f.tap(150.0, 96.0);
+        assert_eq!(f.calls(), ["vacuum.start"]);
+        f.set_state("vacuum.y", "cleaning", robot.clone());
+        assert_eq!(feature_buttons(&f), ["pause", "stop", "return_to_base"]);
+        assert_eq!(enabled(&f), [true, true, true]);
+        f.draw();
+        f.tap(150.0, 96.0);
+        f.tap(300.0, 96.0);
+        assert_eq!(f.calls(), ["vacuum.pause", "vacuum.return_to_base"]);
+        f.set_state("vacuum.y", "returning", robot);
+        assert_eq!(enabled(&f), [true, true, false]);
+        // Cleaning, but it cannot pause.
+        f.set_state(
+            "vacuum.y",
+            "cleaning",
+            json!({ "supported_features": 8192 }),
+        );
+        assert_eq!(feature_buttons(&f), ["start"]);
+        assert_eq!(enabled(&f), [false]);
+        // An old one, with a single service for both.
+        f.set_state("vacuum.y", "off", json!({ "supported_features": 4 }));
+        assert_eq!(feature_buttons(&f), ["start_pause"]);
+    }
+
+    #[test]
+    fn vacuum_fan_speed() {
+        let f = one_feature("vacuum.y", "vacuum-fan-speed");
+        let speeds = |bits: u32| {
+            json!({ "supported_features": bits, "fan_speed": "max",
+                "fan_speed_list": ["quiet", "max"] })
+        };
+        f.set_state("vacuum.y", "docked", speeds(32));
+        assert_eq!(feature_buttons(&f), ["Select: Fan speed: max"]);
+        f.set_state("vacuum.y", "docked", speeds(0));
+        assert!(feature_buttons(&f).is_empty());
+        let set = Action::SetMode(ModeList::VacuumFanSpeed, "quiet".into());
+        let call = EntityAction::new("vacuum.y", set)
+            .to_service_call()
+            .unwrap();
+        assert_eq!(call.service, "set_fan_speed");
+        assert_eq!(call.service_data["fan_speed"], "quiet");
+    }
+
+    #[test]
+    fn lawn_mower_commands() {
+        let mut f = one_feature("lawn_mower.y", "lawn-mower-commands");
+        let mower = json!({ "supported_features": 15 });
+        f.set_state("lawn_mower.y", "docked", mower.clone());
+        assert_eq!(feature_buttons(&f), ["start_mowing", "stop", "dock"]);
+        assert_eq!(enabled(&f), [true, false, false]);
+        f.set_state("lawn_mower.y", "mowing", mower);
+        assert_eq!(feature_buttons(&f), ["pause", "stop", "dock"]);
+        f.draw();
+        f.calls();
+        f.tap(150.0, 96.0);
+        f.tap(300.0, 96.0);
+        assert_eq!(f.calls(), ["lawn_mower.pause", "lawn_mower.dock"]);
+        // It can pause, not start.
+        f.set_state("lawn_mower.y", "paused", json!({ "supported_features": 2 }));
+        assert_eq!(feature_buttons(&f), ["start_mowing"]);
+        assert_eq!(enabled(&f), [false]);
+    }
+
+    #[test]
     fn a_tap_on_the_status_chip_refreshes_the_dashboard_when_connected() {
         let mut f = fixture(PANEL);
         refresh_on_status_tap(&f.ui);

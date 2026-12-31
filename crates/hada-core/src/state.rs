@@ -34,9 +34,11 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "direction",
     "oscillating",
     // locks and alarms
-    "assumed_state",
     "code_format",
     "code_arm_required",
+    // vacuums
+    "fan_speed",
+    "fan_speed_list",
     "supported_features",
     "min",
     "max",
