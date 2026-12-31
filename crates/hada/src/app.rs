@@ -1850,6 +1850,7 @@ fn initials(name: &str) -> String {
 #[cfg(all(test, feature = "screenshot"))]
 mod tests {
     use super::*;
+    use crate::{ControlKind, ModeButton};
     use crate::{LeafCard, WallSearchAction, WallTile};
     use hada_core::artwork::Artwork;
     use serde_json::{json, Value};
@@ -2385,6 +2386,84 @@ views:
         assert_eq!(badges(), want(&on));
         let ids = f.app.borrow().dashboard.as_ref().unwrap().entity_ids();
         assert!(ids.contains("sensor.limit"), "{ids:?}");
+    }
+
+    /// A tile of 6 columns with one feature: its row is 193 px wide from
+    /// (128, 96).
+    fn one_feature(entity: &str, feature: &str) -> Fixture {
+        fixture(&format!(
+            r#"
+views:
+  - type: sections
+    max_columns: 2
+    sections:
+      - cards:
+          - type: tile
+            entity: {entity}
+            features: [{{ type: {feature} }}]
+"#
+        ))
+    }
+
+    /// The buttons of that feature, the current one in brackets.
+    fn feature_buttons(f: &Fixture) -> Vec<String> {
+        let view = f.ui.get_views().row_data(0).unwrap();
+        let columns = view.rows.row_data(0).unwrap().sections;
+        let cards = columns.row_data(0).unwrap().rows.row_data(0).unwrap().cards;
+        let feature = cards
+            .row_data(0)
+            .unwrap()
+            .leaf
+            .features
+            .row_data(0)
+            .unwrap();
+        if feature.kind == ControlKind::None {
+            return Vec::new();
+        }
+        if feature.kind != ControlKind::ModeButtons {
+            return vec![format!("{:?}: {}", feature.kind, feature.label)];
+        }
+        let show = |b: ModeButton| match b.selected {
+            true => format!("[{}]", b.value),
+            false => b.value.to_string(),
+        };
+        feature.buttons.iter().map(show).collect()
+    }
+
+    #[test]
+    fn fan_features() {
+        let fan = |features: u32| {
+            json!({ "supported_features": features, "direction": "forward", "oscillating": true,
+                    "preset_mode": "eco", "preset_modes": ["auto", "eco"] })
+        };
+        let mut f = one_feature("fan.y", "fan-oscillate");
+        f.set_state("fan.y", "on", fan(2));
+        assert_eq!(feature_buttons(&f), ["no", "[yes]"]);
+        f.draw();
+        f.calls();
+        f.tap(170.0, 96.0);
+        assert_eq!(f.calls(), ["fan.oscillate"]);
+
+        let mut f = one_feature("fan.y", "fan-direction");
+        f.set_state("fan.y", "on", fan(4));
+        assert_eq!(feature_buttons(&f), ["[forward]", "reverse"]);
+        f.draw();
+        f.calls();
+        f.tap(280.0, 96.0);
+        assert_eq!(f.calls(), ["fan.set_direction"]);
+
+        let f = one_feature("fan.y", "fan-preset-modes");
+        f.set_state("fan.y", "on", fan(8));
+        assert_eq!(feature_buttons(&f), ["Select: Preset: eco"]);
+        let f = one_feature(
+            "fan.y",
+            "fan-preset-modes, style: icons, preset_modes: [eco]",
+        );
+        f.set_state("fan.y", "on", fan(8));
+        assert_eq!(feature_buttons(&f), ["[eco]"]);
+        // Not offered by this fan.
+        f.set_state("fan.y", "on", fan(1));
+        assert!(feature_buttons(&f).is_empty());
     }
 
     #[test]

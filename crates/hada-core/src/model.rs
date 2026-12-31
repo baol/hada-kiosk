@@ -518,10 +518,15 @@ pub enum ModeList {
     Source,
     /// A media player's sound modes.
     SoundMode,
+    FanPreset,
+    /// `forward` and `reverse`.
+    FanDirection,
+    /// `no` and `yes`.
+    FanOscillate,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 9] = [
+    const ALL: [ModeList; 12] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
@@ -531,6 +536,9 @@ impl ModeList {
         ModeList::Effect,
         ModeList::Source,
         ModeList::SoundMode,
+        ModeList::FanPreset,
+        ModeList::FanDirection,
+        ModeList::FanOscillate,
     ];
 
     /// A small number for the UI, and back.

@@ -458,6 +458,8 @@ fn screenshot(
                     "swing" => ModeList::Swing,
                     "swing_horizontal" => ModeList::SwingHorizontal,
                     "effect" => ModeList::Effect,
+                    "fan_preset" => ModeList::FanPreset,
+                    "fan_direction" => ModeList::FanDirection,
                     "source" => ModeList::Source,
                     "sound_mode" => ModeList::SoundMode,
                     other => bail!("--open-select: unknown mode list {other}"),

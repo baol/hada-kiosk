@@ -408,12 +408,24 @@ pub fn select_options(st: &EntityState) -> Vec<String> {
 }
 
 impl ModeList {
+    /// The modes of a list that is the same for every entity.
+    fn fixed_options(self) -> Option<&'static [&'static str]> {
+        match self {
+            ModeList::FanDirection => Some(&["forward", "reverse"]),
+            ModeList::FanOscillate => Some(&["no", "yes"]),
+            _ => None,
+        }
+    }
+
     /// The attribute listing the modes.
     pub fn options_attr(self) -> &'static str {
         match self {
             ModeList::Select => "options",
             ModeList::Hvac => "hvac_modes",
-            ModeList::Preset => "preset_modes",
+            ModeList::Preset | ModeList::FanPreset => "preset_modes",
+            // Fixed (see `fixed_options`).
+            ModeList::FanDirection => "direction",
+            ModeList::FanOscillate => "oscillating",
             ModeList::Fan => "fan_modes",
             ModeList::Swing => "swing_modes",
             ModeList::SwingHorizontal => "swing_horizontal_modes",
@@ -436,6 +448,7 @@ impl ModeList {
         match self {
             ModeList::Select => "select",
             ModeList::Effect => "light",
+            ModeList::FanPreset | ModeList::FanDirection | ModeList::FanOscillate => "fan",
             ModeList::Source | ModeList::SoundMode => "media_player",
             _ => "climate",
         }
@@ -445,6 +458,9 @@ impl ModeList {
     fn feature_bit(self) -> u64 {
         match self {
             ModeList::Effect => 4,        // LightEntityFeature.EFFECT
+            ModeList::FanOscillate => 2,  // FanEntityFeature.OSCILLATE
+            ModeList::FanDirection => 4,  // FanEntityFeature.DIRECTION
+            ModeList::FanPreset => 8,     // FanEntityFeature.PRESET_MODE
             ModeList::Source => 2048,     // MediaPlayerEntityFeature.SELECT_SOURCE
             ModeList::SoundMode => 65536, // MediaPlayerEntityFeature.SELECT_SOUND_MODE
             _ => 0,
@@ -455,7 +471,9 @@ impl ModeList {
     pub fn current_attr(self) -> Option<&'static str> {
         match self {
             ModeList::Select | ModeList::Hvac => None,
-            ModeList::Preset => Some("preset_mode"),
+            ModeList::Preset | ModeList::FanPreset => Some("preset_mode"),
+            ModeList::FanDirection => Some("direction"),
+            ModeList::FanOscillate => Some("oscillating"),
             ModeList::Fan => Some("fan_mode"),
             ModeList::Swing => Some("swing_mode"),
             ModeList::SwingHorizontal => Some("swing_horizontal_mode"),
@@ -468,6 +486,12 @@ impl ModeList {
 
 /// The current mode of a list (the state for a select or the hvac mode).
 pub fn mode_current(st: &EntityState, list: ModeList) -> Option<&str> {
+    if list == ModeList::FanOscillate {
+        return Some(match st.attr_bool("oscillating") {
+            Some(true) => "yes",
+            _ => "no",
+        });
+    }
     match list.current_attr() {
         None => Some(st.state.as_str()),
         Some(a) => st.attr_str(a),
@@ -486,6 +510,9 @@ pub fn offered_modes(st: &EntityState, list: ModeList, only: &[String]) -> Vec<S
 
 /// The modes an entity lists for `list`, in order.
 pub fn mode_options(st: &EntityState, list: ModeList) -> Vec<String> {
+    if let Some(fixed) = list.fixed_options() {
+        return fixed.iter().map(|m| m.to_string()).collect();
+    }
     match st.attributes.get(list.options_attr()) {
         Some(serde_json::Value::Array(a)) => a
             .iter()

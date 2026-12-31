@@ -427,6 +427,9 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::Effect => "Effect",
         ModeList::Source => "Source",
         ModeList::SoundMode => "Sound mode",
+        ModeList::FanPreset => "Preset",
+        ModeList::FanDirection => "Direction",
+        ModeList::FanOscillate => "Oscillation",
     }
     .into()
 }

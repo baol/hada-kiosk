@@ -257,6 +257,17 @@ impl EntityAction {
                             ServiceCall::new("media_player", service, id).with(field, json!(mode)),
                         );
                     }
+                    ModeList::FanPreset | ModeList::FanDirection | ModeList::FanOscillate => {
+                        if domain != "fan" {
+                            return None;
+                        }
+                        let (service, field, value) = match list {
+                            ModeList::FanPreset => ("set_preset_mode", "preset_mode", json!(mode)),
+                            ModeList::FanDirection => ("set_direction", "direction", json!(mode)),
+                            _ => ("oscillate", "oscillating", json!(mode == "yes")),
+                        };
+                        return Some(ServiceCall::new("fan", service, id).with(field, value));
+                    }
                     ModeList::Select => unreachable!("handled above"),
                 };
                 if domain != "climate" {
@@ -614,5 +625,44 @@ mod tests {
         let s = serde_json::to_value(&c).unwrap();
         assert_eq!(s["domain"], "light");
         assert!(s.get("service_data").is_some());
+    }
+
+    #[test]
+    fn fan_modes() {
+        use crate::model::ModeList;
+        for (list, mode, service, data) in [
+            (
+                ModeList::FanPreset,
+                "eco",
+                "set_preset_mode",
+                json!({"preset_mode": "eco"}),
+            ),
+            (
+                ModeList::FanDirection,
+                "reverse",
+                "set_direction",
+                json!({"direction": "reverse"}),
+            ),
+            (
+                ModeList::FanOscillate,
+                "yes",
+                "oscillate",
+                json!({"oscillating": true}),
+            ),
+            (
+                ModeList::FanOscillate,
+                "no",
+                "oscillate",
+                json!({"oscillating": false}),
+            ),
+        ] {
+            let set = |id: &str| {
+                EntityAction::new(id, Action::SetMode(list, mode.into())).to_service_call()
+            };
+            let c = set("fan.a").unwrap();
+            assert_eq!((c.domain.as_str(), c.service.as_str()), ("fan", service));
+            assert_eq!(Value::Object(c.service_data), data);
+            assert!(set("climate.a").is_none());
+        }
     }
 }

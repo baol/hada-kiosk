@@ -20,7 +20,7 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 Missing tile features — partial
+### P1.1 Missing tile features — doing (fan-and-cover-features)
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed (buttons or slider, `style:`), numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /

@@ -848,6 +848,14 @@ pub fn feature(f: &FeatureConfig) -> Feature {
             "swing_horizontal_modes",
             ModeStyle::Dropdown,
         ),
+        "fan-preset-modes" => modes(f, ModeList::FanPreset, "preset_modes", ModeStyle::Dropdown),
+        "fan-direction" => modes(f, ModeList::FanDirection, "directions", ModeStyle::Icons),
+        // Always buttons in HA.
+        "fan-oscillate" => Feature::Modes {
+            list: ModeList::FanOscillate,
+            style: ModeStyle::Icons,
+            only: Vec::new(),
+        },
         "target-humidity" => Feature::TargetHumidity,
         "light-color-temp" => Feature::LightColorTemp,
         "light-color-favorites" => Feature::LightColorFavorites,
