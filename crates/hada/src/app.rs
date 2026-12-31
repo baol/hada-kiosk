@@ -93,7 +93,7 @@ pub struct App {
     /// Areas of the area cards (from the registries).
     areas: std::collections::HashMap<String, hada_core::area::Area>,
     /// Lights' favourite colours, from their registry entries.
-    favorites: hada_core::favorites::FavoriteColors,
+    favorites: hada_core::favorites::Favorites,
     /// Moves the graphs' time axes on.
     graph_timer: slint::Timer,
     /// Entities whose graphs are to be redrawn, and the timer that does it: runs
@@ -361,7 +361,7 @@ impl App {
                     }
                 }
             }
-            HaEvent::LightFavorites(f) => {
+            HaEvent::Favorites(f) => {
                 if f != self.favorites {
                     self.favorites = f;
                     self.rebuild();
@@ -928,8 +928,11 @@ impl App {
 
     /// A favourite colour tapped: the light's own, or HA's defaults.
     fn set_favorite(&mut self, entity_id: &str, index: i32) {
-        let colors =
-            hada_core::favorites::colors_for(&self.favorites, entity_id, self.store.get(entity_id));
+        let colors = hada_core::favorites::colors_for(
+            &self.favorites.colors,
+            entity_id,
+            self.store.get(entity_id),
+        );
         let Some(c) = usize::try_from(index).ok().and_then(|i| colors.get(i)) else {
             return;
         };
@@ -1127,7 +1130,7 @@ impl App {
                             &self.icons,
                             self.translations.as_ref(),
                         );
-                        build_ui::fill_favorites(f, entity, st, &self.favorites);
+                        build_ui::fill_favorites(f, entity, feature, st, &self.favorites);
                         build_ui::fill_tint(f, entity, feature, st, *color);
                     });
                 }
@@ -2420,7 +2423,8 @@ views:
         if feature.kind == ControlKind::None {
             return Vec::new();
         }
-        if feature.kind != ControlKind::ModeButtons {
+        let buttons = [ControlKind::ModeButtons, ControlKind::PositionButtons];
+        if !buttons.contains(&feature.kind) {
             return vec![format!("{:?}: {}", feature.kind, feature.label)];
         }
         let show = |b: ModeButton| match b.selected {
@@ -2464,6 +2468,38 @@ views:
         // Not offered by this fan.
         f.set_state("fan.y", "on", fan(1));
         assert!(feature_buttons(&f).is_empty());
+    }
+
+    #[test]
+    fn cover_favourite_positions() {
+        let cover = |features: u32| json!({ "supported_features": features, "current_position": 75, "current_tilt_position": 40 });
+        let mut f = one_feature("cover.y", "cover-position-favorite");
+        f.set_state("cover.y", "open", cover(15));
+        assert_eq!(feature_buttons(&f), ["0", "25", "[75]", "100"], "HA's own");
+        f.draw();
+        f.calls();
+        f.tap(300.0, 96.0);
+        assert_eq!(f.calls(), ["cover.set_cover_position"]);
+        let entries = json!({ "cover.y": { "options": { "cover": {
+            "favorite_positions": [30, 75, 30, 140], "favorite_tilt_positions": [40] } } } });
+        let favorites = hada_core::favorites::from_registry_entries(&entries);
+        f.app
+            .borrow_mut()
+            .handle(HaEvent::Favorites(favorites.clone()));
+        assert_eq!(feature_buttons(&f), ["30", "[75]", "100"]);
+        f.set_state("cover.y", "open", cover(3));
+        assert!(feature_buttons(&f).is_empty(), "cannot be positioned");
+
+        let mut f = one_feature("cover.y", "cover-tilt-favorite");
+        f.set_state("cover.y", "open", cover(128));
+        f.app.borrow_mut().handle(HaEvent::Favorites(favorites));
+        assert_eq!(feature_buttons(&f), ["[40]"]);
+        f.draw();
+        f.calls();
+        f.tap(224.0, 96.0);
+        assert_eq!(f.calls(), ["cover.set_cover_tilt_position"]);
+        let ids = f.app.borrow().dashboard.as_ref().unwrap().favorites();
+        assert_eq!(ids, ["cover.y"]);
     }
 
     #[test]

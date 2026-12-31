@@ -859,6 +859,8 @@ pub fn feature(f: &FeatureConfig) -> Feature {
         "target-humidity" => Feature::TargetHumidity,
         "light-color-temp" => Feature::LightColorTemp,
         "light-color-favorites" => Feature::LightColorFavorites,
+        "cover-position-favorite" => Feature::CoverFavorites { tilt: false },
+        "cover-tilt-favorite" => Feature::CoverFavorites { tilt: true },
         "media-player-playback" => Feature::MediaPlayback {
             controls: f.extra.get("controls").and_then(|v| v.as_array()).map(|a| {
                 a.iter()
@@ -2068,10 +2070,7 @@ views:
 
     #[test]
     fn lights_with_favourites() {
-        assert_eq!(
-            dash().favorite_color_lights(),
-            ["light.desk_strip", "light.hall_bulb"]
-        );
+        assert_eq!(dash().favorites(), ["light.desk_strip", "light.hall_bulb"]);
     }
 
     #[test]

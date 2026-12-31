@@ -354,7 +354,7 @@ fn screenshot(
         }
         if let Some(p) = entity_registry {
             let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p)?)?;
-            a.handle(HaEvent::LightFavorites(
+            a.handle(HaEvent::Favorites(
                 hada_core::favorites::from_registry_entries(&v),
             ));
         }

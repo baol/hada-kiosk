@@ -106,7 +106,7 @@ pub enum HaEvent {
     /// The areas shown by area cards, with their entities (sent before the states).
     Areas(Vec<crate::area::Area>),
     /// The favourite colours of the lights whose tiles show them.
-    LightFavorites(crate::favorites::FavoriteColors),
+    Favorites(crate::favorites::Favorites),
     /// State history of the history graphs' entities (replaces what came before).
     History {
         series: HashMap<String, crate::history::StateHistory>,
@@ -633,13 +633,13 @@ where
     let fields = json!({ "language": cfg.language, "category": "entity_component" });
     let id = conn.send("frontend/get_translations", fields).await?;
     pending_extras.insert(id, Extra::Translations);
-    let lights = dashboard.favorite_color_lights();
-    if !lights.is_empty() {
-        let fields = json!({ "entity_ids": lights });
+    let favorites = dashboard.favorites();
+    if !favorites.is_empty() {
+        let fields = json!({ "entity_ids": favorites });
         let id = conn
             .send("config/entity_registry/get_entries", fields)
             .await?;
-        pending_extras.insert(id, Extra::LightFavorites);
+        pending_extras.insert(id, Extra::Favorites);
     }
 
     // --- main loop ----------------------------------------------------------
@@ -778,8 +778,8 @@ where
                                 match extra {
                                     Extra::Icons => read_aside(msg.result, "icons", &art_tx, HaEvent::Icons),
                                     Extra::Translations => read_aside(msg.result, "translations", &art_tx, HaEvent::Translations),
-                                    Extra::LightFavorites => read_aside(msg.result, "light favourites", &art_tx, |v: Value| {
-                                        HaEvent::LightFavorites(crate::favorites::from_registry_entries(&v))
+                                    Extra::Favorites => read_aside(msg.result, "favourites", &art_tx, |v: Value| {
+                                        HaEvent::Favorites(crate::favorites::from_registry_entries(&v))
                                     }),
                                 }
                             } else {
@@ -962,7 +962,7 @@ fn handle_forecast_event<F: Fn(HaEvent)>(
 enum Extra {
     Icons,
     Translations,
-    LightFavorites,
+    Favorites,
 }
 
 /// Parse a result that can be long beside the network thread, so that states and

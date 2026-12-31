@@ -1,5 +1,6 @@
-//! A light's favourite colours (`light-color-favorites`), as Home Assistant
-//! keeps them in the entity registry (`options.light.favorite_colors`).
+//! A light's favourite colours (`light-color-favorites`) and a cover's
+//! favourite positions, as Home Assistant keeps them in the entity registry
+//! (`options.light.favorite_colors`, `options.cover.favorite_positions`).
 
 use crate::color::{hs_to_rgb, kelvin_to_rgb};
 use crate::domain;
@@ -22,6 +23,43 @@ pub enum LightColor {
 /// its favourites (`Some`), or none set (`None`: HA's defaults); a light
 /// missing here has no entry, and HA shows it no favourites.
 pub type FavoriteColors = HashMap<String, Option<Vec<LightColor>>>;
+
+/// The favourite positions of a cover; `None`: HA's defaults.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CoverPositions {
+    pub position: Option<Vec<u8>>,
+    pub tilt: Option<Vec<u8>>,
+}
+
+/// The favourites in the entity registry.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Favorites {
+    pub colors: FavoriteColors,
+    pub covers: HashMap<String, CoverPositions>,
+}
+
+impl Favorites {
+    /// The favourite positions a cover offers, of its tilt or of itself. As in
+    /// HA, the defaults also without a registry entry.
+    pub fn positions_for(&self, entity_id: &str, tilt: bool) -> Vec<u8> {
+        self.covers
+            .get(entity_id)
+            .and_then(|c| if tilt { &c.tilt } else { &c.position }.clone())
+            .unwrap_or_else(|| vec![0, 25, 75, 100])
+    }
+}
+
+/// `favorite_positions`: within 0–100, each once.
+fn positions(v: Option<&Value>) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    for p in v?.as_array()?.iter().filter_map(Value::as_f64) {
+        let p = p.round().clamp(0.0, 100.0) as u8;
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    Some(out)
+}
 
 impl LightColor {
     /// One entry of `favorite_colors`, e.g. `{"hs_color": [30, 80]}`.
@@ -157,13 +195,25 @@ pub fn colors_for(
 
 /// The result of `config/entity_registry/get_entries`: entity id → entry
 /// (`null` for an entity without one).
-pub fn from_registry_entries(v: &Value) -> FavoriteColors {
+pub fn from_registry_entries(v: &Value) -> Favorites {
     let Some(entries) = v.as_object() else {
-        return FavoriteColors::new();
+        return Favorites::default();
     };
-    entries
+    let covers = entries
         .iter()
-        .filter(|(_, e)| e.is_object())
+        .filter(|(id, e)| domain::domain_of(id) == "cover" && e.is_object())
+        .map(|(id, e)| {
+            let list = |key: &str| positions(e.pointer(&format!("/options/cover/{key}")));
+            let c = CoverPositions {
+                position: list("favorite_positions"),
+                tilt: list("favorite_tilt_positions"),
+            };
+            (id.clone(), c)
+        })
+        .collect();
+    let colors = entries
+        .iter()
+        .filter(|(id, e)| domain::domain_of(id) == "light" && e.is_object())
         .map(|(id, e)| {
             let list = e
                 .pointer("/options/light/favorite_colors")
@@ -171,7 +221,8 @@ pub fn from_registry_entries(v: &Value) -> FavoriteColors {
                 .map(|a| a.iter().filter_map(LightColor::from_json).collect());
             (id.clone(), list)
         })
-        .collect()
+        .collect();
+    Favorites { colors, covers }
 }
 
 #[cfg(test)]
@@ -214,7 +265,7 @@ mod tests {
             "light.b": {"options": {}},
             "light.c": null
         });
-        let f = from_registry_entries(&v);
+        let f = from_registry_entries(&v).colors;
         let a = f["light.a"].as_ref().unwrap();
         assert_eq!(a.len(), 6, "the unknown form is skipped");
         assert_eq!(a[1], LightColor::Hs(30.0, 80.0));

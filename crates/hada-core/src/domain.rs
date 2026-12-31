@@ -336,6 +336,8 @@ pub enum Control {
     HueSaturation,
     /// A button per favourite colour of a light.
     ColorFavorites,
+    /// A cover's favourite positions (crate::favorites).
+    PositionButtons,
     /// A media player's playback buttons (`crate::media::playback_buttons`).
     Playback,
     /// − volume + (`step`), and mute.
@@ -723,6 +725,13 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                     && (light_supports_color(s) || light_supports_color_temp(s)) =>
             {
                 Control::ColorFavorites
+            }
+            _ => Control::None,
+        },
+        // SET_POSITION (4) and SET_TILT_POSITION (128) in supported_features.
+        Feature::CoverFavorites { tilt } => match st {
+            Some(s) if domain == "cover" && supported(s) & if *tilt { 128 } else { 4 } != 0 => {
+                Control::PositionButtons
             }
             _ => Control::None,
         },
