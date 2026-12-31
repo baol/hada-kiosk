@@ -354,7 +354,7 @@ fn screenshot(
         }
         if let Some(p) = entity_registry {
             let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p)?)?;
-            a.handle(HaEvent::LightFavorites(
+            a.handle(HaEvent::Favorites(
                 hada_core::favorites::from_registry_entries(&v),
             ));
         }
@@ -458,6 +458,8 @@ fn screenshot(
                     "swing" => ModeList::Swing,
                     "swing_horizontal" => ModeList::SwingHorizontal,
                     "effect" => ModeList::Effect,
+                    "fan_preset" => ModeList::FanPreset,
+                    "fan_direction" => ModeList::FanDirection,
                     "source" => ModeList::Source,
                     "sound_mode" => ModeList::SoundMode,
                     other => bail!("--open-select: unknown mode list {other}"),

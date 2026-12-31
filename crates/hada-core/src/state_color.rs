@@ -283,10 +283,13 @@ pub fn feature(f: &Feature, id: &str, st: Option<&EntityState>, color: Option<Rg
                 _ => None,
             })
             .unwrap_or(UNAVAILABLE),
-        // What the thermostat does, whatever the tile's colour.
+        Feature::CoverFavorites { .. } => color
+            .or_else(by_state)
+            .unwrap_or_else(|| tile(id, st, color)),
+        // What the thermostat or fan does, whatever the tile's colour.
         Feature::TargetTemperature
         | Feature::Modes {
-            list: ModeList::Hvac,
+            list: ModeList::Hvac | ModeList::FanOscillate,
             ..
         } => by_state().unwrap_or_else(|| tile(id, st, color)),
         _ => tile(id, st, color),

@@ -31,6 +31,8 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "current_tilt_position",
     "percentage",
     "percentage_step",
+    "direction",
+    "oscillating",
     "supported_features",
     "min",
     "max",

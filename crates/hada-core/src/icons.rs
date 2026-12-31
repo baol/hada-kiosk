@@ -127,8 +127,8 @@ impl IconResolver {
             .resources
             .get(domain)
             .and_then(|d| d.get("_"));
-        // Hvac modes have no icons in the resources (HA's frontend has its own
-        // table), and a select's options none of their own.
+        // Hvac modes and oscillation have no icons in the resources (HA's
+        // frontend has its own), and a select's options none of their own.
         let found = entry.and_then(|e| match list.current_attr() {
             None => e.state.get(mode),
             Some(attr) => e
@@ -153,6 +153,10 @@ fn builtin_mode_icon(list: crate::model::ModeList, mode: &str) -> &'static str {
         (crate::model::ModeList::Hvac, "auto") => "mdi:thermostat-auto",
         (crate::model::ModeList::Hvac, "dry") => "mdi:water-percent",
         (crate::model::ModeList::Hvac, "fan_only") => "mdi:fan",
+        (crate::model::ModeList::FanDirection, "forward") => "mdi:rotate-right",
+        (crate::model::ModeList::FanDirection, "reverse") => "mdi:rotate-left",
+        (crate::model::ModeList::FanOscillate, "yes") => "mdi:arrow-oscillating",
+        (crate::model::ModeList::FanOscillate, "no") => "mdi:arrow-oscillating-off",
         _ => "mdi:circle-medium",
     }
 }

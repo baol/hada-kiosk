@@ -22,7 +22,8 @@ them.
 
 ### P1.1 Missing tile features — partial
 Supported: toggle, cover open/close, position, tilt and tilt position, light
-brightness, fan speed (buttons or slider, `style:`), numeric input, target temperature, update actions,
+brightness, fan speed (buttons or slider, `style:`), presets, direction and
+oscillation, favourite cover positions and tilts, numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
 swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
 modes to show), target humidity, light colour temperature, light colour
@@ -31,20 +32,18 @@ colour favourites (from the light's registry entry, else HA's defaults; read
 with `config/entity_registry/get_entries` at connect), media playback
 (HA's default row or `controls:`, dimmed or `hide_disabled_controls`),
 media source, sound mode and volume buttons. Mode lists
-reuse `ModeList` and the option list; a new list of modes (fan presets, water
-heater, humidifier) is another `ModeList`. Colour sliders use
+reuse `ModeList` and the option list; a new list of modes (water heater,
+humidifier) is another `ModeList`. Colour sliders use
 `GradientSlider`. Missing, in groups; each group is one PR, the first group
 first:
-1. Fan and cover: `fan-preset-modes`, `fan-direction`, `fan-oscillate`,
-   `cover-position-favorite`, `cover-tilt-favorite`
-2. Security: `alarm-modes`, `lock-commands`, `lock-open-door`
-3. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
+1. Security: `alarm-modes`, `lock-commands`, `lock-open-door`
+2. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
    `lawn-mower-commands`
-4. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
+3. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
    `valve-position-favorite`, `water-heater-operation-modes`,
    `humidifier-toggle`, `humidifier-modes`
-5. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
-6. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+4. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
+5. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
 
 ### P1.2 Markdown formatting — todo

@@ -415,6 +415,31 @@ component FeatureRow {
                 }
             }
         }
+        // As in HA: as many favourite positions as fit, in order.
+        if root.feature.kind == ControlKind.position-buttons: positions := Rectangle {
+            height: 48px;
+            horizontal-stretch: 1;
+            property <int> fit: max(1, floor((self.width + 6px) / 43px));
+            property <int> shown: min(root.feature.buttons.length, self.fit);
+            property <length> w: self.shown > 0 ? (self.width - (self.shown - 1) * 6px) / self.shown : 0;
+            for b[i] in root.feature.buttons: IconButton {
+                visible: i < positions.shown;
+                x: i * (positions.w + 6px);
+                y: 2px;
+                width: positions.w;
+                height: 44px;
+                label: b.label;
+                compact: true;
+                selected: b.selected;
+                tint: root.feature.tint;
+                enabled: root.feature.available && i < positions.shown;
+                clicked => {
+                    Actions.action(root.feature.entity-id,
+                        root.feature.slider-kind == SliderKind.cover-tilt ? ActionKind.set-cover-tilt : ActionKind.set-cover-position,
+                        b.value.to-float(), root.card-id);
+                }
+            }
+        }
         // A button per mode; the current one stands out.
         if root.feature.kind == ControlKind.mode-buttons: HorizontalLayout {
             spacing: 6px;

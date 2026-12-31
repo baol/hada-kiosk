@@ -432,6 +432,11 @@ pub enum Feature {
     },
     /// `light-color-favorites`: a button per favourite colour.
     LightColorFavorites,
+    /// `cover-position-favorite`, `cover-tilt-favorite`: a button per
+    /// favourite position.
+    CoverFavorites {
+        tilt: bool,
+    },
     /// `media-player-playback`: a row of playback buttons. `controls`: the
     /// card's (None: HA's default row); `hide_disabled`: leave out the
     /// buttons that do not apply now instead of dimming them.
@@ -518,10 +523,15 @@ pub enum ModeList {
     Source,
     /// A media player's sound modes.
     SoundMode,
+    FanPreset,
+    /// `forward` and `reverse`.
+    FanDirection,
+    /// `no` and `yes`.
+    FanOscillate,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 9] = [
+    const ALL: [ModeList; 12] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
@@ -531,6 +541,9 @@ impl ModeList {
         ModeList::Effect,
         ModeList::Source,
         ModeList::SoundMode,
+        ModeList::FanPreset,
+        ModeList::FanDirection,
+        ModeList::FanOscillate,
     ];
 
     /// A small number for the UI, and back.
@@ -916,9 +929,9 @@ impl Dashboard {
         out
     }
 
-    /// Lights whose tiles show their favourite colours (their registry entries
-    /// are fetched).
-    pub fn favorite_color_lights(&self) -> Vec<String> {
+    /// Entities whose tiles show their favourite colours or positions (their
+    /// registry entries are fetched).
+    pub fn favorites(&self) -> Vec<String> {
         let mut out = Vec::new();
         self.for_each_card(&mut |c| {
             if let CardKind::Tile {
@@ -926,7 +939,13 @@ impl Dashboard {
             } = &c.kind
             {
                 let id = entity.entity_id.to_string();
-                if features.contains(&Feature::LightColorFavorites) && !out.contains(&id) {
+                let has = features.iter().any(|f| {
+                    matches!(
+                        f,
+                        Feature::LightColorFavorites | Feature::CoverFavorites { .. }
+                    )
+                });
+                if has && !out.contains(&id) {
                     out.push(id);
                 }
             }

@@ -293,7 +293,7 @@ pub struct Ctx<'a> {
     /// Areas of area cards, by id (from the registries).
     pub areas: &'a HashMap<String, hada_core::area::Area>,
     /// Lights' favourite colours (from their registry entries).
-    pub favorites: &'a hada_core::favorites::FavoriteColors,
+    pub favorites: &'a hada_core::favorites::Favorites,
 }
 
 struct Builder<'a> {
@@ -427,6 +427,9 @@ pub fn mode_list_name(translations: Option<&Translations>, list: ModeList) -> St
         ModeList::Effect => "Effect",
         ModeList::Source => "Source",
         ModeList::SoundMode => "Sound mode",
+        ModeList::FanPreset => "Preset",
+        ModeList::FanDirection => "Direction",
+        ModeList::FanOscillate => "Oscillation",
     }
     .into()
 }
@@ -2099,6 +2102,7 @@ impl Builder<'_> {
         fill_favorites(
             &mut f,
             entity,
+            feature,
             self.ctx.store.get(&entity.entity_id),
             self.ctx.favorites,
         );
@@ -2196,6 +2200,7 @@ fn control_kind(c: &Control) -> ControlKind {
         Control::ModeButtons => ControlKind::ModeButtons,
         Control::HueSaturation => ControlKind::HueSaturation,
         Control::ColorFavorites => ControlKind::ColorFavorites,
+        Control::PositionButtons => ControlKind::PositionButtons,
         Control::Playback => ControlKind::Playback,
         Control::VolumeButtons(_) => ControlKind::VolumeButtons,
     }
@@ -2286,14 +2291,39 @@ pub fn fill_row(
 pub fn fill_favorites(
     f: &mut FeatureData,
     entity: &EntityRef,
+    feature: &Feature,
     st: Option<&EntityState>,
-    favorites: &hada_core::favorites::FavoriteColors,
+    favorites: &hada_core::favorites::Favorites,
 ) {
+    if let (ControlKind::PositionButtons, Feature::CoverFavorites { tilt }) = (f.kind, feature) {
+        let (attr, slider) = match tilt {
+            true => ("current_tilt_position", SliderKind::CoverTilt),
+            false => ("current_position", SliderKind::CoverPosition),
+        };
+        f.slider_kind = slider;
+        let current = st.and_then(|s| s.attr_f64(attr));
+        let buttons: Vec<ModeButton> = favorites
+            .positions_for(&entity.entity_id, *tilt)
+            .into_iter()
+            .map(|p| ModeButton {
+                label: format!("{p}%").into(),
+                value: p.to_string().into(),
+                selected: current == Some(f64::from(p)),
+                ..Default::default()
+            })
+            .collect();
+        // An empty list in the registry: nothing, as in HA.
+        if buttons.is_empty() {
+            f.kind = ControlKind::None;
+        }
+        set_rows(&mut f.buttons, buttons);
+        return;
+    }
     if f.kind != ControlKind::ColorFavorites {
         return;
     }
     let colors: Vec<slint::Color> =
-        hada_core::favorites::colors_for(favorites, &entity.entity_id, st)
+        hada_core::favorites::colors_for(&favorites.colors, &entity.entity_id, st)
             .iter()
             .map(|c| {
                 let [r, g, b] = c.display_rgb();
@@ -2669,7 +2699,7 @@ mod tests {
 
     #[test]
     fn light_favourites() {
-        use hada_core::favorites::{FavoriteColors, LightColor};
+        use hada_core::favorites::{FavoriteColors, Favorites, LightColor};
         let st = EntityState::new("on")
             .with_attr("supported_color_modes", json!(["color_temp"]))
             .with_attr("min_color_temp_kelvin", json!(2000))
@@ -2694,7 +2724,12 @@ mod tests {
                 &IconResolver::default(),
                 None,
             );
-            fill_favorites(&mut f, &entity, Some(&st), &favs);
+            let favorites = Favorites {
+                colors: favs.clone(),
+                ..Default::default()
+            };
+            let feature = Feature::LightColorFavorites;
+            fill_favorites(&mut f, &entity, &feature, Some(&st), &favorites);
             f
         };
         let a = fill("light.a");
@@ -2833,7 +2868,7 @@ mod tests {
                 history: &HashMap::new(),
                 statistics: &HashMap::new(),
                 areas: &HashMap::new(),
-                favorites: &HashMap::new(),
+                favorites: &Default::default(),
             },
             900.0,
         );
