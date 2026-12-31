@@ -132,6 +132,43 @@ component RowControl {
     }
 }
 
+// What has a configured action: a tap, a hold (0.5 s) and two taps (within 0.25 s),
+// the times of Home Assistant. A tap waits for a second one only where that does something.
+export component ActionArea inherits TouchArea {
+    in property <string> key;
+    in property <int> card-id;
+    in property <bool> hold;
+    in property <bool> double;
+    property <bool> held;
+    function run(kind: ActionKind) {
+        LastTap.y = self.absolute-position.y + self.pressed-y;
+        Actions.action(root.key, kind, 0, root.card-id);
+    }
+    pointer-event(e) => { if (e.kind == PointerEventKind.down) { root.held = false; } }
+    clicked => {
+        if (root.held) {
+            root.held = false;
+        } else if (!root.double) {
+            root.run(ActionKind.row-action);
+        } else if (second.running) {
+            second.running = false;
+            root.run(ActionKind.row-double);
+        } else {
+            second.running = true;
+        }
+    }
+    Timer {
+        interval: 500ms;
+        running: root.hold && root.pressed && !root.held;
+        triggered => { root.held = true; root.run(ActionKind.row-hold); }
+    }
+    second := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => { self.running = false; root.run(ActionKind.row-action); }
+    }
+}
+
 // One line of an entities card.
 export component EntityRow {
     in property <RowData> data;
@@ -140,8 +177,11 @@ export component EntityRow {
     // Markdown lines (4) take the height of their text: plain lines stay close.
     min-height: root.data.kind == 2 ? 9px : (root.data.kind == 1 ? 36px : (root.data.kind == 4 ? 0px : Theme.row-h));
     // Under the controls: they keep their own taps.
-    if root.data.tappable && root.data.kind == 0: TouchArea {
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.data.entity-id, ActionKind.row-action, 0, root.card-id); }
+    if root.data.tappable && root.data.kind == 0: ActionArea {
+        key: root.data.entity-id;
+        card-id: root.card-id;
+        hold: root.data.hold;
+        double: root.data.double;
     }
     VerticalLayout {
         if root.data.kind == 0 || root.data.kind == 5: HorizontalLayout {
@@ -199,9 +239,20 @@ export component EntityRow {
                 horizontal-stretch: 1;
                 overflow: elide;
             }
-            IconButton {
-                label: root.data.action-name == "" ? "Run" : root.data.action-name;
-                clicked => { Actions.action(root.data.entity-id, ActionKind.row-action, 0, root.card-id); }
+            Rectangle {
+                horizontal-stretch: 0;
+                HorizontalLayout {
+                    IconButton {
+                        label: root.data.action-name == "" ? "Run" : root.data.action-name;
+                        clicked => { Actions.action(root.data.entity-id, ActionKind.row-action, 0, root.card-id); }
+                    }
+                }
+                if root.data.hold || root.data.double: ActionArea {
+                    key: root.data.entity-id;
+                    card-id: root.card-id;
+                    hold: root.data.hold;
+                    double: root.data.double;
+                }
             }
         }
         if root.data.kind == 4: VerticalLayout {
@@ -639,18 +690,17 @@ component TileIcon {
         glyph: root.main.glyph;
         tint: root.main.tint;
     }
-    if root.card.icon-taps || root.main.tappable: TouchArea {
+    if root.card.icon-taps || root.main.tappable: ActionArea {
         // A little larger than the circle, for a finger.
         x: -8px;
         y: -8px;
         width: 56px;
         height: 56px;
-        clicked => {
-            if (root.card.icon-taps && !root.main.unavailable) {
-                LastTap.y = self.absolute-position.y + self.mouse-y;
-                Actions.action("icon", ActionKind.row-action, 0, root.card.card-id);
-            }
-        }
+        enabled: !root.main.unavailable;
+        key: "icon";
+        card-id: root.card.card-id;
+        hold: root.main.hold;
+        double: root.main.double;
     }
 }
 
@@ -659,13 +709,16 @@ export component TileCard inherits Card {
     property <RowData> main: root.card.rows[0];
     // Under the content: the icon and the features take their own taps. Beside
     // features only the header is tapped, so a slip next to a slider does nothing.
-    if root.main.tappable: TouchArea {
+    if root.main.tappable: ActionArea {
         x: 0;
         y: 0;
         width: parent.width;
         height: root.card.features.length == 0 ? parent.height : min(root.card.vertical ? 104px : 64px, parent.height);
         enabled: !root.main.unavailable;
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action("tap", ActionKind.row-action, 0, root.card.card-id); }
+        key: "tap";
+        card-id: root.card.card-id;
+        hold: root.main.hold;
+        double: root.main.double;
     }
     // One layout as the card's direct child, so its height reaches the card
     // (masonry views size cards by their content); the two headers are inside.
@@ -781,9 +834,12 @@ component GlanceItem {
             overflow: elide;
         }
     }
-    if root.item.tappable: TouchArea {
+    if root.item.tappable: ActionArea {
         enabled: !root.item.unavailable;
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.key, ActionKind.row-action, 0, root.card-id); }
+        key: root.key;
+        card-id: root.card-id;
+        hold: root.item.hold;
+        double: root.item.double;
     }
     if root.item.control == ControlKind.select && !root.item.tappable: TouchArea {
         enabled: !root.item.unavailable;
@@ -1891,8 +1947,11 @@ export component ButtonCard inherits Card {
             preferred-width: 0;
         }
     }
-    ta := TouchArea {
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+    ta := ActionArea {
+        key: root.main.entity-id;
+        card-id: root.card.card-id;
+        hold: root.main.hold;
+        double: root.main.double;
     }
 }
 
@@ -1939,9 +1998,12 @@ export component HeadingCard {
             }
         }
     }
-    TouchArea {
+    ActionArea {
         enabled: root.main.tappable;
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+        key: root.main.entity-id;
+        card-id: root.card.card-id;
+        hold: root.main.hold;
+        double: root.main.double;
     }
 }
 
@@ -1960,9 +2022,12 @@ export component PictureCard inherits Card {
         image-fit: fill;
         opacity: ta.pressed ? 0.7 : 1;
     }
-    ta := TouchArea {
+    ta := ActionArea {
         enabled: root.main.active;
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.main.entity-id, ActionKind.row-action, 0, root.card.card-id); }
+        key: root.main.entity-id;
+        card-id: root.card.card-id;
+        hold: root.main.hold;
+        double: root.main.double;
     }
     // picture-entity: the entity's name and state along the bottom.
     if root.card.min == 1 && root.card.rows.length > 1 && (root.card.show-name || root.card.show-state)

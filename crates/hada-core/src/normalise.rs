@@ -71,6 +71,7 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
             show_icon: true,
             color: None,
             tap: entity_tap(id, None),
+            more: MoreTaps::default(),
             visibility: Vec::new(),
         }),
         BadgeConfig::Object(o) => {
@@ -86,6 +87,7 @@ fn badge(b: &BadgeConfig) -> Option<Badge> {
                 show_icon: o.show_icon.unwrap_or(true),
                 color: o.color.as_deref().and_then(state_color::parse),
                 tap: entity_tap(id, o.tap_action.as_ref()),
+                more: more_taps(&o.hold_action, &o.double_tap_action),
                 visibility: visibility::parse_list(o.visibility.as_ref(), None),
             })
         }
@@ -105,6 +107,14 @@ fn entity_tap(id: &str, tap: Option<&ActionConfig>) -> Option<ActionSpec> {
             Some(ActionSpec::Toggle)
         }
         _ => None,
+    }
+}
+
+fn more_taps(hold: &Option<ActionConfig>, double: &Option<ActionConfig>) -> MoreTaps {
+    let runs = |a: &Option<ActionConfig>| a.as_ref().and_then(action).filter(ActionSpec::runs);
+    MoreTaps {
+        hold: runs(hold),
+        double: runs(double),
     }
 }
 
@@ -313,15 +323,19 @@ pub fn card(c: &CardConfig) -> CardNode {
             )
         }
         "glance" => {
-            let (items, taps) = c
+            let (items, (taps, more)) = c
                 .entities
                 .iter()
                 .filter_map(|e| match e {
-                    EntityRowConfig::Id(id) => Some((EntityRef::new(id), entity_tap(id, None))),
+                    EntityRowConfig::Id(id) => {
+                        let tap = entity_tap(id, None);
+                        Some((EntityRef::new(id), (tap, MoreTaps::default())))
+                    }
                     EntityRowConfig::Row(r) => {
                         let id = r.entity.as_deref()?;
                         let tap = entity_tap(id, r.tap_action.as_ref());
-                        Some((entity_ref(id, &r.name, &r.icon), tap))
+                        let more = more_taps(&r.hold_action, &r.double_tap_action);
+                        Some((entity_ref(id, &r.name, &r.icon), (tap, more)))
                     }
                 })
                 .unzip();
@@ -329,6 +343,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                 CardKind::Glance {
                     items,
                     taps,
+                    more,
                     show_name: c.show_name.unwrap_or(true),
                     show_icon: c.show_icon.unwrap_or(true),
                     show_state: c.show_state.unwrap_or(true),
@@ -761,6 +776,7 @@ pub fn card(c: &CardConfig) -> CardNode {
         title: c.title.clone(),
         grid,
         raw_type,
+        more: more_taps(&c.hold_action, &c.double_tap_action),
         visibility: own,
     }
 }
@@ -772,6 +788,7 @@ fn row(e: &EntityRowConfig) -> Option<Row> {
             action_name: None,
             secondary_info: None,
             tap_action: None,
+            more: MoreTaps::default(),
         }),
         EntityRowConfig::Row(r) => row_object(r),
     }
@@ -788,6 +805,7 @@ fn row_object(r: &EntityRowObject) -> Option<Row> {
             icon: r.icon.clone(),
             action_name: r.action_name.clone(),
             action: r.tap_action.as_ref().and_then(action),
+            more: more_taps(&r.hold_action, &r.double_tap_action),
         }),
         Some("attribute") => Some(Row::Attribute {
             entity: entity_ref(r.entity.as_deref()?, &r.name, &r.icon),
@@ -826,6 +844,7 @@ fn row_object(r: &EntityRowObject) -> Option<Row> {
                 action_name: r.action_name.clone(),
                 secondary_info,
                 tap_action: r.tap_action.as_ref().and_then(action),
+                more: more_taps(&r.hold_action, &r.double_tap_action),
             })
         }
     }
@@ -1296,6 +1315,54 @@ views:
         );
         assert_eq!(entity_tap("lock.door", None), None);
         assert_eq!(entity_tap("script.bed", Some(&cfg("none"))), None);
+    }
+
+    #[test]
+    fn hold_and_double_tap() {
+        let both = "hold_action: { action: toggle }, \
+                    double_tap_action: { action: navigate, navigation_path: x }";
+        let yaml = format!(
+            "
+views:
+  - badges:
+      - {{ entity: sensor.t, {both} }}
+    cards:
+      - {{ type: tile, entity: sensor.t, {both} }}
+      - {{ type: tile, entity: sensor.t, hold_action: {{ action: more-info }} }}
+      - {{ type: button, {both} }}
+      - {{ type: heading, heading: Up, {both} }}
+      - {{ type: picture, image: /x.png, {both} }}
+      - {{ type: glance, entities: [{{ entity: sensor.t, {both} }}, sensor.t] }}
+      - {{ type: entities, entities: [{{ entity: sensor.t, {both} }}, {{ type: button, {both} }}] }}
+"
+        );
+        let d = normalise(&LovelaceConfig::from_yaml_str(&yaml).unwrap());
+        let set = MoreTaps {
+            hold: Some(ActionSpec::Toggle),
+            double: Some(ActionSpec::Navigate("x".into())),
+        };
+        assert_eq!(d.views[0].badges[0].more, set);
+        let Layout::Masonry(cards) = &d.views[0].layout else {
+            panic!()
+        };
+        for i in [0, 2, 3, 4] {
+            assert_eq!(cards[i].more, set, "{}", cards[i].raw_type);
+        }
+        // hada has no more-info to open.
+        assert_eq!(cards[1].more, MoreTaps::default());
+        let CardKind::Glance { more, .. } = &cards[5].kind else {
+            panic!()
+        };
+        assert_eq!(more, &[set.clone(), MoreTaps::default()]);
+        let CardKind::Entities { rows, .. } = &cards[6].kind else {
+            panic!()
+        };
+        for row in rows {
+            let (Row::Entity { more, .. } | Row::Button { more, .. }) = row else {
+                panic!()
+            };
+            assert_eq!(more, &set);
+        }
     }
 
     #[test]

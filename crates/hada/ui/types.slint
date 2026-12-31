@@ -11,7 +11,7 @@ export enum ActionKind {
     toggle, turn-on, turn-off,
     set-brightness, set-fan, set-cover-position, set-cover-tilt, set-number, set-temperature, set-humidity,
     set-color-temp, set-hue, set-saturation,
-    open, close, stop, open-door, press, run, install, header-toggle, row-action,
+    open, close, stop, open-door, press, run, install, header-toggle, row-action, row-hold, row-double,
     media-play-pause, media-previous, media-next, set-volume, mute
 }
 
@@ -53,6 +53,8 @@ export struct RowData {
     action-name: string,
     grid-row: int,
     grid-col: int,
+    hold: bool,             // has a hold action, a double-tap action
+    double: bool,
     tappable: bool,         // badge, glance item, tile: a tap runs its action
     tint: color,            // badge, tile: the colour of its icon (heading badge: transparent = the text's)
 }

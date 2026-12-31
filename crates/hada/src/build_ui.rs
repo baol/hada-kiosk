@@ -259,16 +259,25 @@ pub struct TapAction {
     pub name: Option<String>,
     /// `None` with an entity toggles it.
     pub spec: Option<ActionSpec>,
+    pub more: MoreTaps,
 }
 
 impl TapAction {
-    fn on(entity: &EntityRef, spec: &ActionSpec) -> Self {
-        TapAction {
+    /// `None` when neither a tap, a hold nor a double tap does anything.
+    fn on(entity: &EntityRef, tap: Option<&ActionSpec>, more: &MoreTaps) -> Option<Self> {
+        (tap.is_some() || more.any()).then(|| TapAction {
             entity: Some(entity.entity_id.clone()),
             name: entity.name.clone(),
-            spec: Some(spec.clone()),
-        }
+            spec: Some(tap.cloned().unwrap_or(ActionSpec::None)),
+            more: more.clone(),
+        })
     }
+}
+
+/// Let the row be held and tapped twice where that does something.
+fn set_more(row: &mut RowData, more: &MoreTaps) {
+    row.hold = more.hold.is_some();
+    row.double = more.double.is_some();
 }
 
 pub struct CardCtx {
@@ -1063,12 +1072,12 @@ impl Builder<'_> {
                 self.ctx.icons,
                 self.ctx.translations,
             );
-            if let Some(tap) = &b.tap {
+            if let Some(tap) = TapAction::on(&b.entity, b.tap.as_ref(), &b.more) {
                 row.tappable = true;
-                self.cards[badge_card].row_actions.insert(
-                    b.entity.entity_id.to_string(),
-                    TapAction::on(&b.entity, tap),
-                );
+                set_more(&mut row, &b.more);
+                self.cards[badge_card]
+                    .row_actions
+                    .insert(b.entity.entity_id.to_string(), tap);
             }
             let index = badges_model.row_count();
             badges_model.push(row);
@@ -1323,11 +1332,10 @@ impl Builder<'_> {
                 leaf.hide_state = *hide_state;
                 leaf.vertical = *vertical;
                 leaf.icon_taps = icon_tap.is_some();
-                for (key, action) in [("tap", tap), ("icon", icon_tap)] {
-                    if let Some(a) = action {
-                        self.cards[card_id]
-                            .row_actions
-                            .insert(key.into(), TapAction::on(entity, a));
+                let taps = [("tap", tap), ("icon", icon_tap)];
+                for (key, action) in taps {
+                    if let Some(a) = TapAction::on(entity, action.as_ref(), &c.more) {
+                        self.cards[card_id].row_actions.insert(key.into(), a);
                     }
                 }
                 // A select tile lists its options on a tap, so its row carries the control.
@@ -1342,8 +1350,9 @@ impl Builder<'_> {
                     tint: Some(Tint::Tile(*color)),
                 };
                 self.push_row_spec(&rows_model, spec, 0);
-                if let Some(mut row) = rows_model.row_data(0).filter(|_| tap.is_some()) {
-                    row.tappable = true;
+                if let Some(mut row) = rows_model.row_data(0) {
+                    row.tappable = tap.is_some() || c.more.any();
+                    set_more(&mut row, &c.more);
                     rows_model.set_row_data(0, row);
                 }
                 for f in features {
@@ -1420,6 +1429,7 @@ impl Builder<'_> {
             CardKind::Glance {
                 items,
                 taps,
+                more,
                 show_name,
                 show_icon,
                 show_state,
@@ -1437,11 +1447,12 @@ impl Builder<'_> {
                     let mut row = self.entity_row(e, true, None, 0);
                     row.grid_row = (i / cols) as i32;
                     row.grid_col = (i % cols) as i32;
-                    if let Some(tap) = taps.get(i).and_then(Option::as_ref) {
+                    if let Some(tap) = TapAction::on(e, taps[i].as_ref(), &more[i]) {
                         row.tappable = true;
+                        set_more(&mut row, &more[i]);
                         self.cards[card_id]
                             .row_actions
-                            .insert(format!("item:{i}"), TapAction::on(e, tap));
+                            .insert(format!("item:{i}"), tap);
                     }
                     let idx = rows_model.row_count();
                     rows_model.push(row);
@@ -1546,13 +1557,15 @@ impl Builder<'_> {
                 leaf.kind = 15;
                 leaf.heading_subtitle = *subtitle;
                 let key = format!("card:{card_id}");
-                if action.is_some() {
+                let tappable = action.is_some() || c.more.any();
+                if tappable {
                     self.cards[card_id].row_actions.insert(
                         key.clone(),
                         TapAction {
                             entity: None,
                             name: Some(text.clone()),
                             spec: action.clone(),
+                            more: c.more.clone(),
                         },
                     );
                 }
@@ -1561,7 +1574,9 @@ impl Builder<'_> {
                     entity_id: key.into(),
                     name: text.as_str().into(),
                     glyph: icon.as_deref().map(glyph_str).unwrap_or_default(),
-                    tappable: action.is_some(),
+                    tappable,
+                    hold: c.more.hold.is_some(),
+                    double: c.more.double.is_some(),
                     control: ControlKind::None,
                     ..RowData::default()
                 });
@@ -1638,6 +1653,7 @@ impl Builder<'_> {
                         entity: entity.as_ref().map(|e| e.entity_id.clone()),
                         name: name.clone(),
                         spec: action.clone(),
+                        more: c.more.clone(),
                     },
                 );
                 if let Some(e) = entity {
@@ -1649,6 +1665,7 @@ impl Builder<'_> {
                     if let Some(i) = icon {
                         row.glyph = glyph_str(i);
                     }
+                    set_more(&mut row, &c.more);
                     rows_model.push(row);
                     self.index
                         .entry(e.entity_id.clone())
@@ -1672,6 +1689,8 @@ impl Builder<'_> {
                         name: name.as_deref().unwrap_or("").into(),
                         glyph: glyph_str(icon.as_deref().unwrap_or("mdi:gesture-tap-button")),
                         control: ControlKind::None,
+                        hold: c.more.hold.is_some(),
+                        double: c.more.double.is_some(),
                         ..RowData::default()
                     });
                 }
@@ -1791,7 +1810,8 @@ impl Builder<'_> {
                     (None, None) => Arc::from(""),
                 };
                 let row_key = format!("card:{card_id}");
-                if action.is_some() {
+                let tappable = action.is_some() || c.more.any();
+                if tappable {
                     let on = target.as_ref().or(entity.as_ref());
                     self.cards[card_id].row_actions.insert(
                         row_key.clone(),
@@ -1799,13 +1819,16 @@ impl Builder<'_> {
                             entity: on.map(|e| e.entity_id.clone()),
                             name: on.and_then(|e| e.name.clone()),
                             spec: action.clone(),
+                            more: c.more.clone(),
                         },
                     );
                 }
                 rows_model.push(RowData {
                     entity_id: row_key.into(),
                     // Tappable: a pressed state and a tap runs the action.
-                    active: action.is_some(),
+                    active: tappable,
+                    hold: c.more.hold.is_some(),
+                    double: c.more.double.is_some(),
                     ..RowData::default()
                 });
                 fill_picture(&mut leaf, self.ctx.artworks.get(&key));
@@ -2103,17 +2126,20 @@ impl Builder<'_> {
                 action_name,
                 secondary_info,
                 tap_action,
+                more,
             } => {
                 let idx = rows_model.row_count();
                 let mut row = self.entity_row(entity, true, action_name.as_deref(), 0);
                 if let Some(s) = secondary_info {
                     row.secondary = secondary_text(s, self.ctx.store.get(&entity.entity_id)).into();
                 }
-                if let Some(a) = tap_action {
-                    row.tappable = matches!(a.unconfirmed(), ActionSpec::Navigate(_));
+                if let Some(tap) = TapAction::on(entity, tap_action.as_ref(), more) {
+                    let navigates = tap.spec.as_ref().map(ActionSpec::unconfirmed);
+                    row.tappable = more.any() || matches!(navigates, Some(ActionSpec::Navigate(_)));
+                    set_more(&mut row, more);
                     self.cards[card_id]
                         .row_actions
-                        .insert(entity.entity_id.to_string(), TapAction::on(entity, a));
+                        .insert(entity.entity_id.to_string(), tap);
                 }
                 rows_model.push(row);
                 self.index
@@ -2147,6 +2173,7 @@ impl Builder<'_> {
                 icon,
                 action_name,
                 action,
+                more,
             } => {
                 let key = format!("row:{card_id}:{}", rows_model.row_count());
                 self.cards[card_id].row_actions.insert(
@@ -2155,6 +2182,7 @@ impl Builder<'_> {
                         entity: None,
                         name: name.clone(),
                         spec: action.clone(),
+                        more: more.clone(),
                     },
                 );
                 rows_model.push(RowData {
@@ -2163,6 +2191,8 @@ impl Builder<'_> {
                     name: name.as_deref().unwrap_or("").into(),
                     glyph: icon.as_deref().map(glyph_str).unwrap_or_default(),
                     action_name: action_name.as_deref().unwrap_or("Run").into(),
+                    hold: more.hold.is_some(),
+                    double: more.double.is_some(),
                     ..RowData::default()
                 });
             }

@@ -56,6 +56,8 @@ pub struct BadgeObject {
     pub show_state: Option<bool>,
     pub show_icon: Option<bool>,
     pub tap_action: Option<ActionConfig>,
+    pub hold_action: Option<ActionConfig>,
+    pub double_tap_action: Option<ActionConfig>,
     pub visibility: Option<Value>,
 }
 
@@ -114,8 +116,9 @@ pub struct CardConfig {
     pub secondary_info_attribute: Option<String>,
     pub round_temperature: Option<bool>,
     pub tap_action: Option<ActionConfig>,
-    pub icon_tap_action: Option<ActionConfig>,
     pub hold_action: Option<ActionConfig>,
+    pub double_tap_action: Option<ActionConfig>,
+    pub icon_tap_action: Option<ActionConfig>,
     // map
     pub default_zoom: Option<f64>,
     pub theme_mode: Option<String>,
@@ -152,6 +155,8 @@ pub struct EntityRowObject {
     pub show_name: Option<bool>,
     pub show_icon: Option<bool>,
     pub tap_action: Option<ActionConfig>,
+    pub hold_action: Option<ActionConfig>,
+    pub double_tap_action: Option<ActionConfig>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

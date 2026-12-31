@@ -27,15 +27,6 @@ back. A `navigation_path` to another dashboard does nothing.
 - Done when: a link to another dashboard switches to it and back, in tests and
   in the app.
 
-### P1.2 `hold_action` and `double_tap_action` — todo
-`hold_action` is read into `CardConfig` and then ignored; `double_tap_action`
-is not read at all. Both go wherever `tap_action` is used (tile, button,
-entities rows, picture cards, badges, heading entities), with HA's defaults
-(hold: more-info, double tap: none). more-info is out of scope, so a hold
-whose action is more-info does nothing.
-- Done when: every place that runs `tap_action` runs the other two as well,
-  with tests in `normalise.rs`.
-
 ## P2: less common cards and options
 
 ### P2.1 Missing built-in cards — todo

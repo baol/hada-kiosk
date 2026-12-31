@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Icon, LastTap } from "widgets/widgets.slint";
-import { CardView, Actions, Picker, Question, Viewport } from "cards/cards.slint";
+import { CardView, Actions, ActionArea, Picker, Question, Viewport } from "cards/cards.slint";
 import { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind } from "types.slint";
 
 export { RowData, FeatureData, LeafCard, CardData, CardRow, ColumnData, SectionRow, ViewData, ControlKind, SliderKind, ActionKind, WallTile, WallKey, WallSearchAction } from "types.slint";
@@ -24,9 +24,12 @@ component Badge {
             Text { text: root.data.state-text; color: Theme.text; font-size: Theme.font-m; font-weight: 500; vertical-alignment: center; }
         }
     }
-    ta := TouchArea {
+    ta := ActionArea {
         enabled: root.data.tappable && !root.data.unavailable;
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.data.entity-id, ActionKind.row-action, 0, root.card-id); }
+        key: root.data.entity-id;
+        card-id: root.card-id;
+        hold: root.data.hold;
+        double: root.data.double;
     }
 }
 

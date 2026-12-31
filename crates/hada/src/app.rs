@@ -1891,7 +1891,7 @@ impl App {
                 self.send(header_toggle(&ids, on));
                 return;
             }
-            ActionKind::RowAction => {
+            ActionKind::RowAction | ActionKind::RowHold | ActionKind::RowDouble => {
                 let Some(ctx) = self
                     .built
                     .as_ref()
@@ -1899,10 +1899,18 @@ impl App {
                 else {
                     return;
                 };
-                let Some(tap) = ctx.row_actions.get(entity_id).cloned() else {
-                    tracing::warn!("no action configured for {entity_id}");
+                let Some(mut tap) = ctx.row_actions.get(entity_id).cloned() else {
+                    tracing::debug!("no action configured for {entity_id}");
                     return;
                 };
+                if kind != ActionKind::RowAction {
+                    let hold = kind == ActionKind::RowHold;
+                    let more = std::mem::take(&mut tap.more);
+                    tap.spec = if hold { more.hold } else { more.double };
+                    if tap.spec.is_none() {
+                        return;
+                    }
+                }
                 self.run_tap(&tap);
                 return;
             }
@@ -3493,6 +3501,71 @@ views:
         assert_eq!(f.ui.get_scroll_y(), 0.0);
         f.draw();
         assert_eq!(f.ui.get_scroll_y(), 0.0);
+    }
+
+    #[test]
+    fn a_hold_and_a_double_tap_run_their_own_actions() {
+        let action =
+            |script: &str| format!("{{ action: perform-action, perform_action: script.{script} }}");
+        let mut f = fixture(&format!(
+            "
+views:
+  - type: panel
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: button
+            name: All
+            tap_action: {}
+            hold_action: {}
+            double_tap_action: {}
+          - type: button
+            name: Tap
+            tap_action: {}
+          - type: tile
+            entity: sensor.a
+            hold_action: {}
+",
+            action("tap"),
+            action("hold"),
+            action("double"),
+            action("only"),
+            action("tile"),
+        ));
+        f.draw();
+        f.calls();
+        let wait = |ms| {
+            std::thread::sleep(Duration::from_millis(ms));
+            f.draw();
+        };
+        let window = f.ui.window();
+        let all = 60.0;
+        crate::headless::press(window, 500.0, all);
+        wait(560);
+        wait(0);
+        crate::headless::release(window, 500.0, all);
+        wait(300);
+        f.tap(500.0, all);
+        f.tap(500.0, all);
+        wait(300);
+        f.tap(500.0, all);
+        wait(300);
+        let names = ["script.hold", "script.double", "script.tap"];
+        assert_eq!(f.calls(), names);
+        // Without a double tap to tell it from, a tap runs at once.
+        f.tap(500.0, 150.0);
+        assert_eq!(f.calls(), ["script.only"]);
+        // A tile with nothing to tap can still be held.
+        let tile = 238.0;
+        f.tap(500.0, tile);
+        assert!(f.calls().is_empty());
+        crate::headless::press(f.ui.window(), 500.0, tile);
+        for ms in [560, 0] {
+            std::thread::sleep(Duration::from_millis(ms));
+            f.draw();
+        }
+        crate::headless::release(f.ui.window(), 500.0, tile);
+        assert_eq!(f.calls(), ["script.tile"]);
     }
 
     const SUBVIEWS: &str = r#"

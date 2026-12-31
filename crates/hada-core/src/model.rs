@@ -65,6 +65,7 @@ pub struct Badge {
     pub color: Option<Rgb>,
     /// What a tap does; `None` = not tappable.
     pub tap: Option<ActionSpec>,
+    pub more: MoreTaps,
     /// The badge is shown only while all of these are met.
     pub visibility: Vec<Condition>,
 }
@@ -133,6 +134,8 @@ pub struct CardNode {
     pub grid: GridOpts,
     /// Original `type` string, for diagnostics and placeholders.
     pub raw_type: String,
+    /// Of the cards with an action of their own.
+    pub more: MoreTaps,
     /// `visibility` (and a `conditional` card's `conditions`): the card is
     /// shown only while all of these are met.
     pub visibility: Vec<Condition>,
@@ -188,6 +191,7 @@ pub enum CardKind {
         items: Vec<EntityRef>,
         /// What a tap on each of the `items` does.
         taps: Vec<Option<ActionSpec>>,
+        more: Vec<MoreTaps>,
         show_name: bool,
         show_icon: bool,
         show_state: bool,
@@ -371,6 +375,7 @@ pub enum Row {
         action_name: Option<String>,
         secondary_info: Option<String>,
         tap_action: Option<ActionSpec>,
+        more: MoreTaps,
     },
     Section {
         label: Option<String>,
@@ -381,6 +386,7 @@ pub enum Row {
         icon: Option<String>,
         action_name: Option<String>,
         action: Option<ActionSpec>,
+        more: MoreTaps,
     },
     Attribute {
         entity: EntityRef,
@@ -625,6 +631,20 @@ pub enum ModeStyle {
     Icons,
     /// The current mode; a tap lists them all.
     Dropdown,
+}
+
+/// What runs beside a tap: `hold_action` and `double_tap_action`, where hada can
+/// run them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MoreTaps {
+    pub hold: Option<ActionSpec>,
+    pub double: Option<ActionSpec>,
+}
+
+impl MoreTaps {
+    pub fn any(&self) -> bool {
+        self.hold.is_some() || self.double.is_some()
+    }
 }
 
 /// A resolved `tap_action`-style action.
