@@ -321,6 +321,9 @@ pub struct Locale {
     pub ask_toggle: &'static str,
     pub ask_run: &'static str,
     pub ask_run_on: &'static str,
+    pub ask_open: &'static str,
+    /// The button of `lock-open-door`.
+    pub open_door: &'static str,
     /// Day-month-year order; `false` = month-day-year (en-US).
     pub dmy: bool,
 }
@@ -364,6 +367,8 @@ pub const LOCALE_EN: Locale = Locale {
     ask_toggle: "Toggle {name}?",
     ask_run: "Run {action}?",
     ask_run_on: "Run {action} on {name}?",
+    ask_open: "Open {name}?",
+    open_door: "Open door",
     dmy: false,
 };
 
@@ -406,6 +411,8 @@ pub const LOCALE_IT: Locale = Locale {
     ask_toggle: "Commutare {name}?",
     ask_run: "Eseguire {action}?",
     ask_run_on: "Eseguire {action} su {name}?",
+    ask_open: "Aprire {name}?",
+    open_door: "Apri porta",
     dmy: true,
 };
 
@@ -448,6 +455,8 @@ pub const LOCALE_DE: Locale = Locale {
     ask_toggle: "{name} umschalten?",
     ask_run: "{action} ausführen?",
     ask_run_on: "{action} für {name} ausführen?",
+    ask_open: "{name} öffnen?",
+    open_door: "Tür öffnen",
     dmy: true,
 };
 
@@ -484,6 +493,8 @@ pub const LOCALE_FR: Locale = Locale {
     ask_toggle: "Basculer {name} ?",
     ask_run: "Exécuter {action} ?",
     ask_run_on: "Exécuter {action} sur {name} ?",
+    ask_open: "Ouvrir {name} ?",
+    open_door: "Ouvrir la porte",
     dmy: true,
 };
 
@@ -526,6 +537,8 @@ pub const LOCALE_ES: Locale = Locale {
     ask_toggle: "¿Alternar {name}?",
     ask_run: "¿Ejecutar {action}?",
     ask_run_on: "¿Ejecutar {action} en {name}?",
+    ask_open: "¿Abrir {name}?",
+    open_door: "Abrir la puerta",
     dmy: true,
 };
 

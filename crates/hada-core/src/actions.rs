@@ -18,6 +18,8 @@ pub enum Action {
     OpenCover,
     CloseCover,
     StopCover,
+    /// `lock.open`: unlatches the door.
+    OpenLock,
     SetCoverPosition(u8),
     SetCoverTilt(u8),
     /// `button.press`.
@@ -190,6 +192,8 @@ impl EntityAction {
             Action::OpenCover => ServiceCall::new("cover", "open_cover", id),
             Action::CloseCover => ServiceCall::new("cover", "close_cover", id),
             Action::StopCover => ServiceCall::new("cover", "stop_cover", id),
+            Action::OpenLock if domain == "lock" => ServiceCall::new("lock", "open", id),
+            Action::OpenLock => return None,
             Action::SetCoverPosition(p) => ServiceCall::new("cover", "set_cover_position", id)
                 .with("position", json!(p.min(&100))),
             Action::SetCoverTilt(p) => ServiceCall::new("cover", "set_cover_tilt_position", id)
@@ -256,6 +260,24 @@ impl EntityAction {
                         return Some(
                             ServiceCall::new("media_player", service, id).with(field, json!(mode)),
                         );
+                    }
+                    // Without a code: HA adds the entity's default one.
+                    ModeList::Alarm => {
+                        let service = match mode.as_str() {
+                            "armed_home" => "alarm_arm_home",
+                            "armed_away" => "alarm_arm_away",
+                            "armed_night" => "alarm_arm_night",
+                            "armed_vacation" => "alarm_arm_vacation",
+                            "armed_custom_bypass" => "alarm_arm_custom_bypass",
+                            "disarmed" => "alarm_disarm",
+                            _ => return None,
+                        };
+                        return (domain == "alarm_control_panel")
+                            .then(|| ServiceCall::new(domain, service, id));
+                    }
+                    ModeList::LockCommand => {
+                        let known = domain == "lock" && matches!(mode.as_str(), "lock" | "unlock");
+                        return known.then(|| ServiceCall::new("lock", mode, id));
                     }
                     ModeList::FanPreset | ModeList::FanDirection | ModeList::FanOscillate => {
                         if domain != "fan" {

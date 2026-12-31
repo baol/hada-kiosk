@@ -289,7 +289,7 @@ pub fn feature(f: &Feature, id: &str, st: Option<&EntityState>, color: Option<Rg
         // What the thermostat or fan does, whatever the tile's colour.
         Feature::TargetTemperature
         | Feature::Modes {
-            list: ModeList::Hvac | ModeList::FanOscillate,
+            list: ModeList::Hvac | ModeList::FanOscillate | ModeList::Alarm,
             ..
         } => by_state().unwrap_or_else(|| tile(id, st, color)),
         _ => tile(id, st, color),

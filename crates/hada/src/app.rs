@@ -2,7 +2,7 @@
 //! events to them and turns UI actions into service calls.
 
 use crate::build_ui::{self, Built, CardSlot, Ctx, RowRef, TapAction};
-use crate::{ActionKind, Actions, AppWindow, LastTap, Picker, Question, WallSearchAction};
+use crate::{ActionKind, Actions, AppWindow, LastTap, Picker, Question, WallSearchAction, Words};
 use hada_core::actions::{header_toggle, Action, EntityAction, ServiceCall};
 use hada_core::ha::{HaCommand, HaEvent};
 use hada_core::icons::{IconResolver, IconResources};
@@ -93,7 +93,7 @@ pub struct App {
     /// Areas of the area cards (from the registries).
     areas: std::collections::HashMap<String, hada_core::area::Area>,
     /// Lights' favourite colours, from their registry entries.
-    favorites: hada_core::favorites::Favorites,
+    favorites: hada_core::favorites::EntityOptions,
     /// Moves the graphs' time axes on.
     graph_timer: slint::Timer,
     /// Entities whose graphs are to be redrawn, and the timer that does it: runs
@@ -223,6 +223,8 @@ impl App {
         }));
         APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
+        let words = ui.global::<Words>();
+        words.set_open_door(Locale::for_language(language).open_door.into());
         ui.global::<Actions>()
             .on_action(|entity_id, kind, value, card_id| {
                 with_app(|app| app.on_action(entity_id.as_str(), kind, value, card_id));
@@ -361,7 +363,7 @@ impl App {
                     }
                 }
             }
-            HaEvent::Favorites(f) => {
+            HaEvent::EntityOptions(f) => {
                 if f != self.favorites {
                     self.favorites = f;
                     self.rebuild();
@@ -1130,7 +1132,7 @@ impl App {
                             &self.icons,
                             self.translations.as_ref(),
                         );
-                        build_ui::fill_favorites(f, entity, feature, st, &self.favorites);
+                        build_ui::fill_options(f, entity, feature, st, &self.favorites);
                         build_ui::fill_tint(f, entity, feature, st, *color);
                     });
                 }
@@ -1746,6 +1748,19 @@ impl App {
             ActionKind::Open => Some(Action::OpenCover),
             ActionKind::Close => Some(Action::CloseCover),
             ActionKind::Stop => Some(Action::StopCover),
+            // Never at once: a door is not opened by a stray tap.
+            ActionKind::OpenDoor => {
+                let id: Arc<str> = entity_id.into();
+                let name = self.dashboard_name(entity_id).unwrap_or_else(|| {
+                    build_ui::display_name(&EntityRef::new(entity_id), self.store.get(entity_id))
+                });
+                let text = self.locale.ask_open.replace("{name}", &name);
+                if let Some(call) = EntityAction::new(entity_id, Action::OpenLock).to_service_call()
+                {
+                    self.ask(&text, Some(id), call);
+                }
+                return;
+            }
             ActionKind::Press => Some(Action::Press),
             ActionKind::Run => Some(Action::Run),
             ActionKind::Install => Some(Action::Install),
@@ -2485,21 +2500,132 @@ views:
         let favorites = hada_core::favorites::from_registry_entries(&entries);
         f.app
             .borrow_mut()
-            .handle(HaEvent::Favorites(favorites.clone()));
+            .handle(HaEvent::EntityOptions(favorites.clone()));
         assert_eq!(feature_buttons(&f), ["30", "[75]", "100"]);
         f.set_state("cover.y", "open", cover(3));
         assert!(feature_buttons(&f).is_empty(), "cannot be positioned");
 
         let mut f = one_feature("cover.y", "cover-tilt-favorite");
         f.set_state("cover.y", "open", cover(128));
-        f.app.borrow_mut().handle(HaEvent::Favorites(favorites));
+        f.app.borrow_mut().handle(HaEvent::EntityOptions(favorites));
         assert_eq!(feature_buttons(&f), ["[40]"]);
         f.draw();
         f.calls();
         f.tap(224.0, 96.0);
         assert_eq!(f.calls(), ["cover.set_cover_tilt_position"]);
-        let ids = f.app.borrow().dashboard.as_ref().unwrap().favorites();
+        let ids = f
+            .app
+            .borrow()
+            .dashboard
+            .as_ref()
+            .unwrap()
+            .entities_with_options();
         assert_eq!(ids, ["cover.y"]);
+    }
+
+    /// Which of the feature's buttons can be tapped.
+    fn enabled(f: &Fixture) -> Vec<bool> {
+        let view = f.ui.get_views().row_data(0).unwrap();
+        let columns = view.rows.row_data(0).unwrap().sections;
+        let cards = columns.row_data(0).unwrap().rows.row_data(0).unwrap().cards;
+        let feature = cards
+            .row_data(0)
+            .unwrap()
+            .leaf
+            .features
+            .row_data(0)
+            .unwrap();
+        let buttons = feature.buttons.iter();
+        buttons.map(|b| feature.available && !b.disabled).collect()
+    }
+
+    fn options(f: &Fixture, entries: Value) {
+        let options = hada_core::favorites::from_registry_entries(&entries);
+        f.app.borrow_mut().handle(HaEvent::EntityOptions(options));
+    }
+
+    #[test]
+    fn lock_commands() {
+        let mut f = one_feature("lock.y", "lock-commands");
+        f.set_state("lock.y", "locked", json!({}));
+        assert_eq!(feature_buttons(&f), ["lock", "unlock"]);
+        assert_eq!(enabled(&f), [false, true]);
+        f.draw();
+        f.calls();
+        f.tap(170.0, 96.0);
+        assert!(f.calls().is_empty(), "locked already");
+        f.tap(280.0, 96.0);
+        assert_eq!(f.calls(), ["lock.unlock"]);
+        f.set_state("lock.y", "unlocking", json!({}));
+        assert_eq!(enabled(&f), [false, false]);
+        f.set_state("lock.y", "unlocked", json!({ "assumed_state": true }));
+        assert_eq!(enabled(&f), [true, true]);
+        // hada cannot ask for a code: only with Home Assistant's default one.
+        f.set_state("lock.y", "locked", json!({ "code_format": "^[0-9]+$" }));
+        assert_eq!(enabled(&f), [false, false]);
+        options(
+            &f,
+            json!({ "lock.y": { "options": { "lock": { "default_code": "0000" } } } }),
+        );
+        assert_eq!(enabled(&f), [false, true]);
+    }
+
+    #[test]
+    fn opening_a_door_asks_first() {
+        let mut f = one_feature("lock.y", "lock-open-door");
+        f.set_state(
+            "lock.y",
+            "locked",
+            json!({ "supported_features": 1, "friendly_name": "Front" }),
+        );
+        f.draw();
+        f.calls();
+        f.tap(224.0, 96.0);
+        assert!(f.ui.global::<Question>().get_open());
+        // A double tap answers no.
+        f.tap(224.0, 96.0);
+        assert!(!f.ui.global::<Question>().get_open());
+        assert!(f.calls().is_empty(), "opened without an answer");
+        f.tap(224.0, 96.0);
+        assert_eq!(f.ui.global::<Question>().get_text(), "Open Front?");
+        assert_eq!(f.answer(true), ["lock.open"]);
+        f.set_state("lock.y", "locked", json!({}));
+        assert!(feature_buttons(&f).is_empty(), "cannot open");
+    }
+
+    #[test]
+    fn alarm_modes() {
+        let mut f = one_feature("alarm_control_panel.y", "alarm-modes");
+        let panel = json!({ "supported_features": 3 });
+        f.set_state("alarm_control_panel.y", "armed_away", panel.clone());
+        assert_eq!(
+            feature_buttons(&f),
+            ["disarmed", "[armed_away]", "armed_home"]
+        );
+        f.draw();
+        f.calls();
+        f.tap(150.0, 96.0);
+        f.tap(300.0, 96.0);
+        assert_eq!(
+            f.calls(),
+            [
+                "alarm_control_panel.alarm_disarm",
+                "alarm_control_panel.alarm_arm_home"
+            ]
+        );
+        f.set_state("alarm_control_panel.y", "arming", panel);
+        assert_eq!(feature_buttons(&f), ["disarmed"]);
+        let code = |arm: bool| json!({ "supported_features": 3, "code_format": "number", "code_arm_required": arm });
+        f.set_state("alarm_control_panel.y", "disarmed", code(false));
+        assert_eq!(enabled(&f), [false, true, true]);
+        f.set_state("alarm_control_panel.y", "disarmed", code(true));
+        assert_eq!(enabled(&f), [false, false, false]);
+        options(
+            &f,
+            json!({ "alarm_control_panel.y":
+            { "options": { "alarm_control_panel": { "default_code": "0000" } } } }),
+        );
+        assert_eq!(enabled(&f), [true, true, true]);
     }
 
     #[test]

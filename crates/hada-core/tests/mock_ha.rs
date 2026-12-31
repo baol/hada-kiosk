@@ -332,8 +332,8 @@ async fn full_session_against_mock_ha() {
     }
 
     // Light favourites: the lights' registry entries.
-    match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Favorites(_))).await {
-        HaEvent::Favorites(f) => {
+    match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::EntityOptions(_))).await {
+        HaEvent::EntityOptions(f) => {
             let f = f.colors;
             assert_eq!(f["light.desk_strip"].as_ref().map(Vec::len), Some(7));
             assert_eq!(f["light.hall_bulb"], None, "an entry without favourites");

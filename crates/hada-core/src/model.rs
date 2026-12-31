@@ -437,6 +437,8 @@ pub enum Feature {
     CoverFavorites {
         tilt: bool,
     },
+    /// `lock-open-door`: opens it, after a question.
+    LockOpenDoor,
     /// `media-player-playback`: a row of playback buttons. `controls`: the
     /// card's (None: HA's default row); `hide_disabled`: leave out the
     /// buttons that do not apply now instead of dimming them.
@@ -528,10 +530,14 @@ pub enum ModeList {
     FanDirection,
     /// `no` and `yes`.
     FanOscillate,
+    /// The states an alarm can be set to.
+    Alarm,
+    /// `lock` and `unlock`: commands, none is the current one.
+    LockCommand,
 }
 
 impl ModeList {
-    const ALL: [ModeList; 12] = [
+    const ALL: [ModeList; 14] = [
         ModeList::Select,
         ModeList::Hvac,
         ModeList::Preset,
@@ -544,6 +550,8 @@ impl ModeList {
         ModeList::FanPreset,
         ModeList::FanDirection,
         ModeList::FanOscillate,
+        ModeList::Alarm,
+        ModeList::LockCommand,
     ];
 
     /// A small number for the UI, and back.
@@ -929,9 +937,9 @@ impl Dashboard {
         out
     }
 
-    /// Entities whose tiles show their favourite colours or positions (their
-    /// registry entries are fetched).
-    pub fn favorites(&self) -> Vec<String> {
+    /// Entities whose tiles show their favourite colours or positions, or may
+    /// need a code (their registry entries are fetched).
+    pub fn entities_with_options(&self) -> Vec<String> {
         let mut out = Vec::new();
         self.for_each_card(&mut |c| {
             if let CardKind::Tile {
@@ -942,7 +950,13 @@ impl Dashboard {
                 let has = features.iter().any(|f| {
                     matches!(
                         f,
-                        Feature::LightColorFavorites | Feature::CoverFavorites { .. }
+                        Feature::LightColorFavorites
+                            | Feature::CoverFavorites { .. }
+                            | Feature::LockOpenDoor
+                            | Feature::Modes {
+                                list: ModeList::Alarm | ModeList::LockCommand,
+                                ..
+                            }
                     )
                 });
                 if has && !out.contains(&id) {

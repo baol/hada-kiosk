@@ -33,6 +33,10 @@ pub const KEPT_ATTRIBUTES: &[&str] = &[
     "percentage_step",
     "direction",
     "oscillating",
+    // locks and alarms
+    "assumed_state",
+    "code_format",
+    "code_arm_required",
     "supported_features",
     "min",
     "max",

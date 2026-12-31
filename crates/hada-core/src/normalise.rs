@@ -856,6 +856,21 @@ pub fn feature(f: &FeatureConfig) -> Feature {
             style: ModeStyle::Icons,
             only: Vec::new(),
         },
+        "alarm-modes" => match modes(f, ModeList::Alarm, "modes", ModeStyle::Icons) {
+            // Always buttons in HA.
+            Feature::Modes { list, only, .. } => Feature::Modes {
+                list,
+                style: ModeStyle::Icons,
+                only,
+            },
+            other => other,
+        },
+        "lock-commands" => Feature::Modes {
+            list: ModeList::LockCommand,
+            style: ModeStyle::Icons,
+            only: Vec::new(),
+        },
+        "lock-open-door" => Feature::LockOpenDoor,
         "target-humidity" => Feature::TargetHumidity,
         "light-color-temp" => Feature::LightColorTemp,
         "light-color-favorites" => Feature::LightColorFavorites,
@@ -1936,7 +1951,7 @@ views:
                 only: vec!["low".into(), "high".into()]
             }
         );
-        assert_eq!(of("alarm-modes"), Feature::Unknown("alarm-modes".into()));
+        assert_eq!(of("date-set"), Feature::Unknown("date-set".into()));
     }
 
     #[test]
@@ -2070,7 +2085,10 @@ views:
 
     #[test]
     fn lights_with_favourites() {
-        assert_eq!(dash().favorites(), ["light.desk_strip", "light.hall_bulb"]);
+        assert_eq!(
+            dash().entities_with_options(),
+            ["light.desk_strip", "light.hall_bulb"]
+        );
     }
 
     #[test]
