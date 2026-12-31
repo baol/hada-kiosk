@@ -260,6 +260,7 @@ fn main() -> anyhow::Result<()> {
         dashboard_cache: None,
     };
     let session = hada::start_session(&ui, cfg, view, cache)?;
+    hada::app::refresh_on_status_tap(&ui);
     ui.run()?;
     session.stop();
     Ok(())

@@ -248,9 +248,13 @@ async fn cache_update_check_and_lovelace_updated() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(mock.commands(1, "lovelace/config").len(), 1);
 
-    // 4. An edit of ours that changed nothing: fetched, compared, nothing else.
+    // 4. An edit of ours that changed nothing, then a refresh asked for by hand:
+    //    fetched, compared, nothing else.
     edit_tx.send(None).unwrap();
     wait_for("refetch", || mock.commands(1, "lovelace/config").len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cmd_tx.send(HaCommand::RefreshDashboard).unwrap();
+    wait_for("refresh", || mock.commands(1, "lovelace/config").len() == 3).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let mut quiet = Vec::new();
     while let Ok(ev) = ev_rx.try_recv() {
@@ -265,8 +269,9 @@ async fn cache_update_check_and_lovelace_updated() {
 
     // 5. A real edit: new dashboard shown and cached, then a reconnect subscribes to
     //    the new entities without fetching-and-rebuilding twice.
+    //    Home Assistant since 2026.2 calls the default dashboard "lovelace" here.
     *mock.config.lock().unwrap() = dashboard_json(&["switch.a", "light.b"]);
-    edit_tx.send(None).unwrap();
+    edit_tx.send(Some("lovelace".into())).unwrap();
     let second = loop {
         if let HaEvent::Dashboard(d) = next_event(&mut ev_rx).await {
             break d;
@@ -344,4 +349,62 @@ async fn states_and_taps_do_not_wait_for_icons_and_translations() {
     assert_eq!(called.expect("the tap arrives"), Some(json!("toggle")));
     cmd_tx.send(HaCommand::Shutdown).unwrap();
     client.await.unwrap();
+}
+
+/// Saved twice in a row: the second save comes while the first is being fetched.
+#[tokio::test]
+async fn an_edit_during_a_refetch_is_not_lost() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        send(&mut ws, json!({"type": "auth_required"})).await;
+        let _auth = ws.next().await;
+        send(&mut ws, json!({"type": "auth_ok"})).await;
+        let edited = |id: u64| {
+            json!({"id": id, "type": "event", "event": {
+                "event_type": "lovelace_updated", "data": {"url_path": null}
+            }})
+        };
+        let mut fetches = 0;
+        let mut lovelace_sub = 0;
+        while let Some(Ok(Message::Text(t))) = ws.next().await {
+            let m: Value = serde_json::from_str(t.as_str()).unwrap();
+            let id = m["id"].as_u64().unwrap();
+            let kind = m["type"].as_str().unwrap();
+            let mut result = Value::Null;
+            if kind == "lovelace/config" {
+                fetches += 1;
+                if fetches == 2 {
+                    // Read before the second save, answered after it.
+                    send(&mut ws, edited(lovelace_sub)).await;
+                }
+                let second_save = fetches > 2;
+                let shown = if second_save { "light.b" } else { "switch.a" };
+                result = dashboard_json(&[shown]);
+            }
+            let ok = json!({"id": id, "type": "result", "success": true, "result": result});
+            send(&mut ws, ok).await;
+            if kind == "subscribe_events" {
+                lovelace_sub = id;
+                send(&mut ws, edited(id)).await;
+            }
+        }
+    });
+    let cache = std::env::temp_dir().join(format!("hada-two-edits-{}.bin", std::process::id()));
+    let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<HaEvent>();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<HaCommand>();
+    tokio::spawn(run(config(&base_url, &cache, None), cmd_rx, move |e| {
+        let _ = ev_tx.send(e);
+    }));
+    let mut shown = Vec::new();
+    while shown.len() < 2 {
+        if let HaEvent::Dashboard(d) = next_event(&mut ev_rx).await {
+            shown.push(d);
+        }
+    }
+    assert!(shown[1].entity_ids().contains("light.b"));
+    cmd_tx.send(HaCommand::Shutdown).unwrap();
+    let _ = std::fs::remove_file(&cache);
 }
