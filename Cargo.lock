@@ -1691,6 +1691,7 @@ dependencies = [
  "futures-util",
  "image",
  "postcard",
+ "pulldown-cmark",
  "rustls-pki-types",
  "serde",
  "serde_json",

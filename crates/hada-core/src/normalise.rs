@@ -246,7 +246,7 @@ fn grid_opts(c: &CardConfig, default_columns: u32, default_rows: Option<u32>) ->
 }
 
 pub fn card(c: &CardConfig) -> CardNode {
-    let own = visibility::parse_list(c.extra.get("visibility"), None);
+    let mut own = visibility::parse_list(c.extra.get("visibility"), None);
     if c.card_type == "conditional" {
         // The card inside, shown while the conditions (and the card's own
         // visibility) are met.
@@ -530,14 +530,23 @@ pub fn card(c: &CardConfig) -> CardNode {
                     _ => Vec::new(),
                 },
             });
+            if c.extra.get("show_empty") == Some(&serde_json::Value::Bool(false)) {
+                own.push(match &template {
+                    Some(t) => visibility::Condition::HasText(t.clone()),
+                    // Of nothing: never met.
+                    None if content.is_empty() => visibility::Condition::Or(Vec::new()),
+                    None => visibility::Condition::Always,
+                });
+            }
             (
                 CardKind::Markdown {
                     lines: if template.is_some() {
                         Vec::new()
                     } else {
-                        markdown_lines(content)
+                        crate::markdown::parse(content)
                     },
                     template,
+                    text_only: c.text_only.unwrap_or(false),
                 },
                 grid_opts(c, SECTION_COLUMNS, None),
             )
@@ -1101,52 +1110,6 @@ fn plain_action(a: &ActionConfig) -> Option<ActionSpec> {
         }
         _ => None,
     }
-}
-
-/// Split markdown content into lines, extracting `[text](url)` links.
-pub fn markdown_lines(content: &str) -> Vec<MarkdownLine> {
-    let mut out = Vec::new();
-    for raw in content.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(link) = parse_link(line) {
-            out.push(link);
-        } else {
-            out.push(MarkdownLine {
-                text: strip_md(line),
-                url: None,
-            });
-        }
-    }
-    out
-}
-
-fn parse_link(line: &str) -> Option<MarkdownLine> {
-    let rest = line.strip_prefix('[')?;
-    let close = rest.find("](")?;
-    let text = &rest[..close];
-    let after = &rest[close + 2..];
-    let end = after.find(')')?;
-    let url = &after[..end];
-    let trailing = after[end + 1..].trim();
-    let text = if trailing.is_empty() {
-        text.to_string()
-    } else {
-        format!("{text} {trailing}")
-    };
-    Some(MarkdownLine {
-        text,
-        url: Some(url.to_string()),
-    })
-}
-
-fn strip_md(line: &str) -> String {
-    line.trim_start_matches('#')
-        .trim()
-        .replace("**", "")
-        .replace('`', "")
 }
 
 #[cfg(test)]
@@ -1737,6 +1700,7 @@ views:
             d.visibility_signature(&Context {
                 store,
                 screen_width: w,
+                templates: &Default::default(),
             })
         };
         assert_eq!(sig(&store, 1024.0), vec![true, true]);
@@ -2134,8 +2098,8 @@ views:
         match &links.kind {
             CardKind::Markdown { lines, .. } => {
                 assert_eq!(lines.len(), 7);
-                assert_eq!(lines[0].text, "NAS");
-                assert_eq!(lines[0].url.as_deref(), Some("http://nas.local:5000"));
+                assert_eq!(lines[0].text(), "NAS");
+                assert_eq!(lines[0].url(), Some("http://nas.local:5000"));
             }
             _ => panic!(),
         }
@@ -2169,14 +2133,18 @@ views:
             panic!()
         };
         match &cards[0].kind {
-            CardKind::Markdown { lines, template } => {
-                assert_eq!(lines[0].text, "Plain text");
+            CardKind::Markdown {
+                lines, template, ..
+            } => {
+                assert_eq!(lines[0].text(), "Plain text");
                 assert_eq!(*template, None);
             }
             _ => panic!(),
         }
         match &cards[1].kind {
-            CardKind::Markdown { lines, template } => {
+            CardKind::Markdown {
+                lines, template, ..
+            } => {
                 assert!(lines.is_empty());
                 let t = template.as_ref().unwrap();
                 assert_eq!(t.template, "{{ states('sensor.a') }}");

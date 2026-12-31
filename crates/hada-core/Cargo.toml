@@ -23,6 +23,8 @@ webpki-roots = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Binary dashboard cache: serde, compact, documented stable wire format.
 postcard = { version = "1", default-features = false, features = ["use-std"] }
+# The markdown card, already in the tree through Slint.
+pulldown-cmark = { version = "0.13", default-features = false }
 # Album art (JPEG/PNG/WebP), already in the tree through Slint.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 

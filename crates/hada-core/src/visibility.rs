@@ -27,6 +27,8 @@ pub enum Condition {
         min_width: Option<f32>,
         max_width: Option<f32>,
     },
+    /// The template gives a text (`show_empty: false`), or none is known yet.
+    HasText(crate::model::Template),
     And(Vec<Condition>),
     Or(Vec<Condition>),
     /// A condition hada cannot check (`user` without knowing who is logged in,
@@ -46,7 +48,11 @@ pub struct Context<'a> {
     pub store: &'a StateStore,
     /// Window width in logical px (what a browser's media queries see).
     pub screen_width: f32,
+    /// What Home Assistant made of the templates so far.
+    pub templates: &'a Rendered,
 }
+
+pub type Rendered = std::collections::HashMap<crate::model::Template, Result<String, String>>;
 
 /// Every condition is met (an empty list is).
 pub fn all_met(conditions: &[Condition], ctx: &Context<'_>) -> bool {
@@ -91,6 +97,7 @@ impl Condition {
                 let w = ctx.screen_width;
                 min_width.is_none_or(|m| w >= m) && max_width.is_none_or(|m| w <= m)
             }
+            Condition::HasText(t) => ctx.templates.get(t) != Some(&Ok(String::new())),
             Condition::And(cs) => cs.iter().all(|c| c.met(ctx)),
             Condition::Or(cs) => cs.iter().any(|c| c.met(ctx)),
             Condition::Always => true,
@@ -118,7 +125,7 @@ impl Condition {
             Condition::And(cs) | Condition::Or(cs) => {
                 cs.iter().for_each(|c| c.collect_entities(out))
             }
-            Condition::Screen { .. } | Condition::Always => {}
+            Condition::Screen { .. } | Condition::HasText(_) | Condition::Always => {}
         }
     }
 
@@ -269,6 +276,7 @@ mod tests {
         let ctx = Context {
             store: &store,
             screen_width: width,
+            templates: &Default::default(),
         };
         all_met(&parse_list(Some(&v), None), &ctx)
     }

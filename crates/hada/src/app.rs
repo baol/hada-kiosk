@@ -72,7 +72,7 @@ pub struct App {
     locale: &'static Locale,
     calendar_events: std::collections::HashMap<String, Vec<hada_core::ha::ws::CalendarEvent>>,
     /// Last result of each template, for markdown cards rebuilt later.
-    templates: std::collections::HashMap<hada_core::model::Template, Result<String, String>>,
+    templates: hada_core::visibility::Rendered,
     forecasts: crate::graph::Forecasts,
     /// Home Assistant address, for relative artwork URLs.
     base_url: Option<String>,
@@ -453,6 +453,7 @@ impl App {
                     }
                 }
                 self.templates.insert(template, result);
+                self.check_visibility();
             }
             HaEvent::Entities(ev) => {
                 let changed = self.store.apply(ev);
@@ -515,6 +516,7 @@ impl App {
         hada_core::visibility::Context {
             store: &self.store,
             screen_width: self.screen_width,
+            templates: &self.templates,
         }
     }
 
@@ -585,6 +587,7 @@ impl App {
                 screen_width: self.screen_width,
                 history: &self.history,
                 statistics: &self.statistics,
+                templates: &self.templates,
                 forecasts: &self.forecasts,
                 areas: &self.areas,
                 favorites: &self.favorites,
@@ -2929,6 +2932,48 @@ views:
         assert_eq!(bar("", "unavailable", ppm.clone()), None);
         assert_eq!(bar("", "40", json!({})), None, "not a number");
         assert_eq!(bar(", min: 5, max: 5", "5", ppm.clone()), None);
+    }
+
+    #[test]
+    fn a_markdown_card_without_text_is_hidden() {
+        let f = fixture(
+            r#"
+views:
+  - type: sections
+    sections:
+      - cards:
+          - { type: markdown, content: "{{ a }}", show_empty: false, text_only: true }
+          - { type: markdown, content: "**b** and `c`" }
+"#,
+        );
+        let cards = || -> Vec<LeafCard> {
+            let view = f.ui.get_views().row_data(0).unwrap();
+            let columns = view.rows.row_data(0).unwrap().sections;
+            let rows = columns.row_data(0).unwrap().rows;
+            let cards = rows.iter().flat_map(|r| r.cards.iter().collect::<Vec<_>>());
+            cards.map(|c| c.leaf).collect()
+        };
+        let rendered = |text: &str| {
+            let template = {
+                let app = f.app.borrow();
+                let all = app.dashboard.as_ref().unwrap().templates();
+                all.into_iter().next().unwrap()
+            };
+            f.app.borrow_mut().handle(HaEvent::Template {
+                template,
+                result: Ok(text.into()),
+            })
+        };
+        rendered("# Hello");
+        assert_eq!(cards().len(), 2);
+        assert!(cards()[0].text_only && !cards()[1].text_only);
+        let line = cards()[0].rows.row_data(0).unwrap().markdown;
+        assert!(line.size > 20.0, "a heading");
+        rendered("");
+        assert_eq!(cards().len(), 1);
+        rendered("back");
+        assert_eq!(cards().len(), 2);
+        assert_eq!(cards()[0].rows.row_count(), 1);
     }
 
     #[test]

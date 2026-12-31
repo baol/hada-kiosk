@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle, LastTap } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot, ForecastPlot } from "../types.slint";
+import { RowData, FeatureData, LeafCard, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot, ForecastPlot, MarkdownLine } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
 export global Picker {
@@ -1776,13 +1776,72 @@ export component WallCard inherits Card {
     }
 }
 
+// A line of a markdown card. Nothing here is in a layout or conditional that the
+// height depends on: Slint measures wrapped text for its width only directly.
+component MarkdownRow {
+    in property <RowData> data;
+    property <MarkdownLine> line: root.data.markdown;
+    property <length> top: root.line.gap ? 12px : 3px;
+    property <length> left: max(0, root.line.depth - 1) * 20px;
+    property <length> indent: root.left + (root.line.icon != "" ? root.line.size * 1px + 10px
+        : root.line.depth > 0 ? 22px
+        : root.line.quote ? 12px : 0px);
+    property <length> below: root.data.state-text != "" ? 16px : 0px;
+    height: root.top + (root.line.rule ? 1px : text.preferred-height) + root.below + 3px;
+    text := StyledText {
+        x: root.indent;
+        y: root.top;
+        width: root.width - root.indent;
+        height: self.preferred-height;
+        text: root.line.text;
+        default-color: Theme.text;
+        link-color: Theme.primary;
+        default-font-size: root.line.size * 1px;
+    }
+    if root.line.rule: Rectangle { y: root.top; height: 1px; background: Theme.divider; }
+    if root.line.quote: Rectangle {
+        x: 0;
+        y: root.top;
+        width: 4px;
+        height: text.height;
+        background: Theme.divider;
+    }
+    if root.line.icon != "": Icon {
+        x: root.left;
+        // Level with the first line.
+        y: root.top - 3px;
+        glyph: root.line.icon;
+        size: root.line.size * 1px + 3px;
+        height: self.size + 4px;
+    }
+    if root.line.marker != "": Text {
+        x: root.left;
+        y: root.top;
+        width: 14px;
+        text: root.line.marker;
+        color: Theme.text;
+        font-size: Theme.font-m;
+        horizontal-alignment: right;
+    }
+    if root.data.state-text != "": Text {
+        x: 0;
+        y: root.top + text.height;
+        width: root.width;
+        text: root.data.state-text;
+        color: Theme.text-faint;
+        font-size: Theme.font-s;
+        overflow: elide;
+    }
+}
+
 export component MarkdownCard inherits Card {
     in property <LeafCard> card;
+    background: root.card.text-only ? transparent : Theme.card;
     VerticalLayout {
-        padding: Theme.pad;
+        padding: root.card.text-only ? 4px : Theme.pad;
         spacing: 2px;
-        if root.card.title != "": CardTitle { text: root.card.title; height: 40px; }
-        for r in root.card.rows: EntityRow { data: r; card-id: root.card.card-id; }
+        if root.card.title != "" && !root.card.text-only: CardTitle { text: root.card.title; height: 40px; }
+        for r in root.card.rows: MarkdownRow { data: r; }
     }
 }
 

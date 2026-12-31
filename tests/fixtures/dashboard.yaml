@@ -205,6 +205,15 @@ views:
           [Wi-Fi repeater](http://repeater.local)
         title: Links
       - type: markdown
+        content: |-
+          ## Notes
+          Bins go out on **Tuesday**, *paper* every second week. More on the [town's page](http://town.example).
+          - Water the plants
+            - kitchen
+          - [x] Descale the coffee machine
+
+          <ha-icon icon="mdi:wifi"></ha-icon> Guests: ask for the code
+      - type: markdown
         title: NAS status
         entity_id: sensor.nas_temperature
         content: |-

@@ -19,7 +19,21 @@ export enum ActionKind {
 // 0 entity, 1 section label, 2 divider, 3 button row, 4 text/link line, 5 attribute (read only),
 // 6 calendar day header, 7 calendar event, 10 forecast column (name = label, state-text = high,
 // secondary = low, active = daytime)
+// A line of a markdown card. `depth`: of the list it is in (0: none), with a
+// `marker` in front.
+export struct MarkdownLine {
+    text: styled-text,
+    size: float,
+    gap: bool,
+    depth: int,
+    marker: string,
+    icon: string,           // a glyph in front of the text
+    quote: bool,
+    rule: bool,
+}
+
 export struct RowData {
+    markdown: MarkdownLine,
     entity-id: string,
     name: string,
     secondary: string,
@@ -230,6 +244,7 @@ export struct LeafCard {
     show-name: bool,
     show-icon: bool,
     show-state: bool,
+    text-only: bool,        // markdown: no card around it
     icon-size: length,      // button: icon_height (0 = default)
     rows: [RowData],
     features: [FeatureData],
