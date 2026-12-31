@@ -52,7 +52,7 @@ impl EntityOptions {
         list: ModeList,
         mode: &str,
     ) -> bool {
-        (list == ModeList::LockCommand && !domain::lock_can(st, mode))
+        !domain::command_applies(st, list, mode)
             || (domain::needs_code(st, list, mode) && !self.with_code.contains(entity_id))
     }
 

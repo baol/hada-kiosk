@@ -430,7 +430,11 @@ impl ModeList {
             // Fixed (see `fixed_options`).
             ModeList::FanDirection => "direction",
             ModeList::FanOscillate => "oscillating",
-            ModeList::Alarm | ModeList::LockCommand => "",
+            ModeList::Alarm
+            | ModeList::LockCommand
+            | ModeList::VacuumCommand
+            | ModeList::MowerCommand => "",
+            ModeList::VacuumFanSpeed => "fan_speed_list",
             ModeList::Fan => "fan_modes",
             ModeList::Swing => "swing_modes",
             ModeList::SwingHorizontal => "swing_horizontal_modes",
@@ -456,6 +460,8 @@ impl ModeList {
             ModeList::FanPreset | ModeList::FanDirection | ModeList::FanOscillate => "fan",
             ModeList::Alarm => "alarm_control_panel",
             ModeList::LockCommand => "lock",
+            ModeList::VacuumFanSpeed | ModeList::VacuumCommand => "vacuum",
+            ModeList::MowerCommand => "lawn_mower",
             ModeList::Source | ModeList::SoundMode => "media_player",
             _ => "climate",
         }
@@ -464,12 +470,13 @@ impl ModeList {
     /// The `supported_features` bit the list needs, if any.
     fn feature_bit(self) -> u64 {
         match self {
-            ModeList::Effect => 4,        // LightEntityFeature.EFFECT
-            ModeList::FanOscillate => 2,  // FanEntityFeature.OSCILLATE
-            ModeList::FanDirection => 4,  // FanEntityFeature.DIRECTION
-            ModeList::FanPreset => 8,     // FanEntityFeature.PRESET_MODE
-            ModeList::Source => 2048,     // MediaPlayerEntityFeature.SELECT_SOURCE
-            ModeList::SoundMode => 65536, // MediaPlayerEntityFeature.SELECT_SOUND_MODE
+            ModeList::Effect => 4,          // LightEntityFeature.EFFECT
+            ModeList::FanOscillate => 2,    // FanEntityFeature.OSCILLATE
+            ModeList::FanDirection => 4,    // FanEntityFeature.DIRECTION
+            ModeList::FanPreset => 8,       // FanEntityFeature.PRESET_MODE
+            ModeList::VacuumFanSpeed => 32, // VacuumEntityFeature.FAN_SPEED
+            ModeList::Source => 2048,       // MediaPlayerEntityFeature.SELECT_SOURCE
+            ModeList::SoundMode => 65536,   // MediaPlayerEntityFeature.SELECT_SOUND_MODE
             _ => 0,
         }
     }
@@ -477,7 +484,9 @@ impl ModeList {
     /// The attribute holding the current mode; `None`: it is the state.
     pub fn current_attr(self) -> Option<&'static str> {
         match self {
-            ModeList::Select | ModeList::Hvac | ModeList::Alarm | ModeList::LockCommand => None,
+            ModeList::Select | ModeList::Hvac | ModeList::Alarm => None,
+            ModeList::LockCommand | ModeList::VacuumCommand | ModeList::MowerCommand => None,
+            ModeList::VacuumFanSpeed => Some("fan_speed"),
             ModeList::Preset | ModeList::FanPreset => Some("preset_mode"),
             ModeList::FanDirection => Some("direction"),
             ModeList::FanOscillate => Some("oscillating"),
@@ -493,7 +502,10 @@ impl ModeList {
 
 /// The current mode of a list (the state for a select or the hvac mode).
 pub fn mode_current(st: &EntityState, list: ModeList) -> Option<&str> {
-    if list == ModeList::LockCommand {
+    if matches!(
+        list,
+        ModeList::LockCommand | ModeList::VacuumCommand | ModeList::MowerCommand
+    ) {
         return None;
     }
     if list == ModeList::FanOscillate {
@@ -536,6 +548,74 @@ pub fn lock_can(st: &EntityState, command: &str) -> bool {
                 || matches!(st.state.as_str(), "opening" | "unlocking" | "locking")))
 }
 
+/// The services behind a vacuum's buttons: of the commands the card names,
+/// else HA's three, those it supports.
+fn vacuum_commands(st: &EntityState, only: &[String]) -> Vec<String> {
+    const PAUSE: u64 = 4;
+    const STATE: u64 = 4096;
+    const START: u64 = 8192;
+    let has = |bit: u64| supported(st) & bit != 0;
+    let service = |command: &str| match command {
+        // Old integrations have one service for both.
+        "start_pause" if has(PAUSE) && !has(STATE) && !has(START) => Some("start_pause"),
+        "start_pause" if has(PAUSE) && vacuum_cleaning(st) => Some("pause"),
+        "start_pause" if has(PAUSE) || has(START) => Some("start"),
+        "stop" if has(8) => Some("stop"),
+        "clean_spot" if has(1024) => Some("clean_spot"),
+        "locate" if has(512) => Some("locate"),
+        "return_home" if has(16) => Some("return_to_base"),
+        _ => None,
+    };
+    services(only, &["start_pause", "stop", "return_home"], service)
+}
+
+fn vacuum_cleaning(st: &EntityState) -> bool {
+    matches!(st.state.as_str(), "cleaning" | "on")
+}
+
+/// The same for a lawn mower.
+fn mower_commands(st: &EntityState, only: &[String]) -> Vec<String> {
+    const START: u64 = 1;
+    const PAUSE: u64 = 2;
+    let has = |bit: u64| supported(st) & bit != 0;
+    let service = |command: &str| match command {
+        "start_pause" if has(PAUSE) && st.state == "mowing" => Some("pause"),
+        "start_pause" if has(PAUSE) || has(START) => Some("start_mowing"),
+        "stop" if has(8) => Some("stop"),
+        "dock" if has(4) => Some("dock"),
+        _ => None,
+    };
+    services(only, &["start_pause", "stop", "dock"], service)
+}
+
+fn services(
+    only: &[String],
+    default: &[&str],
+    service: impl Fn(&str) -> Option<&'static str>,
+) -> Vec<String> {
+    let found: Vec<Option<&str>> = if only.is_empty() {
+        default.iter().map(|c| service(c)).collect()
+    } else {
+        only.iter().map(|c| service(c)).collect()
+    };
+    found.into_iter().flatten().map(str::to_string).collect()
+}
+
+/// Whether a command of a lock, vacuum or mower applies in its state.
+pub fn command_applies(st: &EntityState, list: ModeList, command: &str) -> bool {
+    let state = st.state.as_str();
+    match (list, command) {
+        (ModeList::LockCommand, _) => lock_can(st, command),
+        (ModeList::VacuumCommand, "start") => !vacuum_cleaning(st),
+        (ModeList::VacuumCommand, "stop") => !matches!(state, "docked" | "off" | "idle"),
+        (ModeList::VacuumCommand, "return_to_base") => state != "returning",
+        (ModeList::MowerCommand, "start_mowing") => supported(st) & 1 != 0 && state != "mowing",
+        (ModeList::MowerCommand, "stop") => !matches!(state, "docked" | "idle"),
+        (ModeList::MowerCommand, "dock") => state != "docked",
+        _ => true,
+    }
+}
+
 /// Whether HA wants a code for this mode of an alarm or command of a lock.
 pub fn needs_code(st: &EntityState, list: ModeList, mode: &str) -> bool {
     let has_code = st.attr_str("code_format").is_some_and(|c| !c.is_empty());
@@ -550,6 +630,11 @@ pub fn needs_code(st: &EntityState, list: ModeList, mode: &str) -> bool {
 
 /// The modes to offer: the entity's, or those of `only` it has, in that order.
 pub fn offered_modes(st: &EntityState, list: ModeList, only: &[String]) -> Vec<String> {
+    match list {
+        ModeList::VacuumCommand => return vacuum_commands(st, only),
+        ModeList::MowerCommand => return mower_commands(st, only),
+        _ => {}
+    }
     let all = mode_options(st, list);
     // Whatever modes the card names: an alarm going off can be stopped.
     if list == ModeList::Alarm && alarm_changing(st) {

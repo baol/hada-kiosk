@@ -24,7 +24,7 @@ them.
 Supported: toggle, cover open/close, position, tilt and tilt position, light
 brightness, fan speed (buttons or slider, `style:`), presets, direction and
 oscillation, favourite cover positions and tilts, alarm modes, lock commands and opening
-a door, numeric input, target temperature, update actions,
+a door, vacuum and lawn mower commands, vacuum fan speed, numeric input, target temperature, update actions,
 media volume slider, select options, button, the climate hvac / preset / fan /
 swing / horizontal swing modes (`style: icons` or `dropdown`, and the list of
 modes to show), target humidity, light colour temperature, light colour
@@ -37,13 +37,11 @@ reuse `ModeList` and the option list; a new list of modes (water heater,
 humidifier) is another `ModeList`. Colour sliders use
 `GradientSlider`. Missing, in groups; each group is one PR, the first group
 first:
-1. Vacuum and mower: `vacuum-commands`, `vacuum-fan-speed`,
-   `lawn-mower-commands`
-2. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
+1. Valve, water heater, humidifier: `valve-open-close`, `valve-position`,
    `valve-position-favorite`, `water-heater-operation-modes`,
    `humidifier-toggle`, `humidifier-modes`
-3. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
-4. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
+2. Helpers: `timer-actions`, `timer-presets`, `counter-actions`, `date-set`
+3. Displays: `trend-graph`, `bar-gauge`, `temperature-forecast`,
    `precipitation-forecast`, `area-controls`
 
 ### P1.2 Markdown formatting — todo

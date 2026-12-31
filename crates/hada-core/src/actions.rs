@@ -275,6 +275,17 @@ impl EntityAction {
                         return (domain == "alarm_control_panel")
                             .then(|| ServiceCall::new(domain, service, id));
                     }
+                    ModeList::VacuumFanSpeed => {
+                        return (domain == "vacuum").then(|| {
+                            ServiceCall::new(domain, "set_fan_speed", id)
+                                .with("fan_speed", json!(mode))
+                        });
+                    }
+                    // The mode is the service (see domain::offered_modes).
+                    ModeList::VacuumCommand | ModeList::MowerCommand => {
+                        return (domain == list.domain())
+                            .then(|| ServiceCall::new(domain, mode, id));
+                    }
                     ModeList::LockCommand => {
                         let known = domain == "lock" && matches!(mode.as_str(), "lock" | "unlock");
                         return known.then(|| ServiceCall::new("lock", mode, id));
