@@ -1,5 +1,6 @@
 //! Convert a [`LovelaceConfig`] into the renderer-facing [`Dashboard`] tree.
 
+use crate::area::{AreaControl, AreaControls};
 use crate::domain;
 use crate::forecast_tile::Shown;
 use crate::lovelace::*;
@@ -358,6 +359,7 @@ pub fn card(c: &CardConfig) -> CardNode {
                     .and_then(|v| v.as_str())
                     .unwrap_or_default()
                     .to_string(),
+                controls: area_controls(c),
             },
             grid_opts(c, SECTION_COLUMNS, None),
         ),
@@ -979,6 +981,28 @@ fn forecast(f: &FeatureConfig, shown: Shown) -> Feature {
         hours: up_to("hours_to_show", 24, 24 * 7),
         color: name(f, "color").and_then(crate::state_color::parse),
         labels: f.extra.get("show_labels") != Some(&serde_json::Value::Bool(false)),
+    })
+}
+
+/// An area card's `area-controls` feature.
+fn area_controls(c: &CardConfig) -> Option<AreaControls> {
+    use serde_json::Value;
+    let f = c
+        .features
+        .iter()
+        .find(|f| f.feature_type == "area-controls")?;
+    let control = |v: &Value| {
+        let name = v.as_str().or_else(|| v.get("entity_id")?.as_str())?;
+        Some(AreaControl::parse(name))
+    };
+    let list = |v: Option<&Value>| v.and_then(Value::as_array).cloned();
+    let exclude = list(c.extra.get("exclude_entities")).unwrap_or_default();
+    Some(AreaControls {
+        only: list(f.extra.get("controls")).map(|l| l.iter().filter_map(control).collect()),
+        exclude: exclude
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
     })
 }
 
@@ -1823,7 +1847,8 @@ views:
         assert_eq!(
             cards[8].kind,
             CardKind::Area {
-                area: "kitchen".into()
+                area: "kitchen".into(),
+                controls: None
             }
         );
         assert_eq!(d.area_ids(), ["kitchen"]);

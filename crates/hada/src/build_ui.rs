@@ -6,6 +6,8 @@ use crate::{
     CardData, CardRow, ColumnData, ControlKind, FeatureData, LeafCard, ModeButton, RowData,
     SectionRow, SliderKind, Track, ViewData,
 };
+use hada_core::actions::{Action, EntityAction, ServiceCall};
+use hada_core::area::{self, AreaControl};
 use hada_core::domain::{self, Control, SliderKind as CoreSliderKind};
 use hada_core::icons::IconResolver;
 use hada_core::model::*;
@@ -142,6 +144,70 @@ pub enum RowRef {
     Wall { wall: usize },
     /// A picture card showing the image downloaded for this key.
     Picture { slot: CardSlot },
+    /// One of the entities of an area card's button.
+    AreaButton {
+        model: Rc<VecModel<RowData>>,
+        index: usize,
+        button: Rc<AreaButton>,
+    },
+}
+
+/// A button of an area card's `area-controls`.
+pub struct AreaButton {
+    control: AreaControl,
+    ids: Vec<Arc<str>>,
+}
+
+/// Before the index in `Built::area_buttons`, in the button's `entity-id`.
+pub const AREA_BUTTON: &str = "area-button:";
+
+impl AreaButton {
+    /// Its domain, and the state its entities have together.
+    fn state(&self, store: &StateStore) -> (&str, String) {
+        let states = self.ids.iter().filter_map(|id| store.get(id));
+        let states: Vec<&str> = states.map(|s| s.state.as_str()).collect();
+        let domain = domain::domain_of(&self.ids[0]);
+        match &self.control {
+            // Not of a domain with on and off, perhaps.
+            AreaControl::Entity(_) => {
+                (domain, states.first().unwrap_or(&"unavailable").to_string())
+            }
+            AreaControl::Kind(..) => (domain, area::group_state(domain, &states).into()),
+        }
+    }
+
+    pub fn toggle(&self, store: &StateStore) -> Option<ServiceCall> {
+        let (domain, state) = self.state(store);
+        match &self.control {
+            AreaControl::Entity(id) if domain != "cover" => {
+                EntityAction::new(id, Action::Toggle).to_service_call()
+            }
+            _ => Some(area::group_toggle(domain, &state, &self.ids)),
+        }
+    }
+}
+
+pub fn fill_area_button(
+    row: &mut RowData,
+    button: &AreaButton,
+    store: &StateStore,
+    icons: &IconResolver,
+) {
+    let (domain, state) = button.state(store);
+    row.active = domain::is_active(domain, &state);
+    row.unavailable = state == "unavailable";
+    let id = &button.ids[0];
+    row.glyph = glyph_str(&match &button.control {
+        AreaControl::Entity(_) => icons.resolve(id, store.get(id), None),
+        // The kind's icon, not the first entity's own.
+        AreaControl::Kind(_, class) => {
+            let mut st = EntityState::new(&state);
+            if let Some(c) = class {
+                st = st.with_attr("device_class", c.as_str().into());
+            }
+            icons.resolve(id, Some(&st), None)
+        }
+    });
 }
 
 /// A cover wall (`custom:apple-music-wall-card`). Its tiles are rebuilt only
@@ -234,6 +300,7 @@ pub struct Built {
     pub index: HashMap<Arc<str>, Vec<RowRef>>,
     /// Calendar entity → calendar cards showing it (rows model, card slot for the subtitle, days).
     pub calendars: HashMap<Arc<str>, Vec<CalendarRef>>,
+    pub area_buttons: Vec<Rc<AreaButton>>,
     /// Weather entity → forecast rows of the weather cards showing it.
     pub weather: HashMap<Arc<str>, Vec<WeatherRef>>,
     /// Template → rows of the markdown cards showing it once rendered.
@@ -304,6 +371,7 @@ struct Builder<'a> {
     index: HashMap<Arc<str>, Vec<RowRef>>,
     calendars: HashMap<Arc<str>, Vec<CalendarRef>>,
     weather: HashMap<Arc<str>, Vec<WeatherRef>>,
+    area_buttons: Vec<Rc<AreaButton>>,
     templates: HashMap<Template, Vec<Rc<VecModel<RowData>>>>,
     media: Vec<Arc<str>>,
     maps: Vec<MapCard>,
@@ -325,6 +393,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         index: HashMap::new(),
         calendars: HashMap::new(),
         weather: HashMap::new(),
+        area_buttons: Vec::new(),
         templates: HashMap::new(),
         media: Vec::new(),
         maps: Vec::new(),
@@ -347,6 +416,7 @@ pub fn build(dash: &Dashboard, ctx: Ctx<'_>, content_width: f32) -> Built {
         index: b.index,
         calendars: b.calendars,
         weather: b.weather,
+        area_buttons: b.area_buttons,
         templates: b.templates,
         media: b.media,
         maps: b.maps,
@@ -1768,7 +1838,7 @@ impl Builder<'_> {
                     search: WallSearch::default(),
                 });
             }
-            CardKind::Area { area } => {
+            CardKind::Area { area, controls } => {
                 leaf.kind = 14;
                 leaf.min = 3.0;
                 leaf.aspect = 9.0 / 16.0;
@@ -1801,7 +1871,8 @@ impl Builder<'_> {
                         }
                     }
                     for id in &a.entities {
-                        if (id.starts_with("sensor.") || id.starts_with("binary_sensor."))
+                        let by_class = ["sensor", "binary_sensor", "cover"];
+                        if by_class.contains(&domain::domain_of(id))
                             && self.ctx.store.get(id).is_none()
                         {
                             self.area_pending.insert(id.as_str().into());
@@ -1845,7 +1916,27 @@ impl Builder<'_> {
                             );
                         }
                     }
-                    for id in &a.entities {
+                    let buttons = controls.as_ref().map(|c| c.buttons(a, &class));
+                    for (control, ids) in buttons.into_iter().flatten() {
+                        let button = Rc::new(AreaButton { control, ids });
+                        let mut row = RowData {
+                            entity_id: format!("{AREA_BUTTON}{}", self.area_buttons.len()).into(),
+                            control: ControlKind::Toggle,
+                            ..RowData::default()
+                        };
+                        fill_area_button(&mut row, &button, self.ctx.store, self.ctx.icons);
+                        for id in &button.ids {
+                            let row = RowRef::AreaButton {
+                                model: rows_model.clone(),
+                                index: rows_model.row_count(),
+                                button: button.clone(),
+                            };
+                            self.index.entry(id.clone()).or_default().push(row);
+                        }
+                        rows_model.push(row);
+                        self.area_buttons.push(button);
+                    }
+                    for id in a.entities.iter().filter(|_| controls.is_none()) {
                         if hada_core::area::TOGGLE_DOMAINS.contains(&domain::domain_of(id)) {
                             self.push_row(&rows_model, card_id, &EntityRef::new(id), true, None, 0);
                         }

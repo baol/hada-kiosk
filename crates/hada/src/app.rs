@@ -1161,6 +1161,13 @@ impl App {
                         self.translations.as_ref(),
                     )
                 }),
+                RowRef::AreaButton {
+                    model,
+                    index,
+                    button,
+                } => build_ui::update_row(model, *index, |row| {
+                    build_ui::fill_area_button(row, button, &self.store, &self.icons)
+                }),
                 RowRef::Picture { slot } => {
                     slot.update(|leaf| build_ui::fill_picture(leaf, self.artworks.get(id)))
                 }
@@ -1607,7 +1614,8 @@ impl App {
                 | RowRef::Media { .. }
                 | RowRef::Map { .. }
                 | RowRef::Wall { .. }
-                | RowRef::Picture { .. } => {}
+                | RowRef::Picture { .. }
+                | RowRef::AreaButton { .. } => {}
             }
         }
         // Clear the pending marker if no state change arrives in time.
@@ -1722,6 +1730,14 @@ impl App {
     }
 
     fn on_action(&mut self, entity_id: &str, kind: ActionKind, value: f32, card_id: i32) {
+        if let Some(i) = entity_id.strip_prefix(build_ui::AREA_BUTTON) {
+            let buttons = self.built.as_ref().map(|b| &b.area_buttons);
+            let button = i.parse().ok().and_then(|i: usize| buttons?.get(i));
+            if let Some(call) = button.and_then(|b| b.toggle(&self.store)) {
+                self.send(call);
+            }
+            return;
+        }
         let pct = value.round().clamp(0.0, 255.0) as u8;
         let action = match kind {
             ActionKind::Toggle => Some(Action::Toggle),
@@ -2913,6 +2929,68 @@ views:
         assert_eq!(bar("", "unavailable", ppm.clone()), None);
         assert_eq!(bar("", "40", json!({})), None, "not a number");
         assert_eq!(bar(", min: 5, max: 5", "5", ppm.clone()), None);
+    }
+
+    #[test]
+    fn area_controls() {
+        let mut f = fixture(
+            r#"
+views:
+  - type: sections
+    sections:
+      - cards:
+          - type: area
+            area: den
+            exclude_entities: [light.night]
+            features: [{ type: area-controls, controls: [light, cover-blind, { entity_id: switch.pump }] }]
+"#,
+        );
+        f.app
+            .borrow_mut()
+            .handle(HaEvent::Areas(vec![hada_core::area::Area {
+                id: "den".into(),
+                name: "Den".into(),
+                entities: ["cover.b", "light.a", "light.b", "light.night", "switch.s"]
+                    .map(str::to_string)
+                    .to_vec(),
+                ..Default::default()
+            }]));
+        f.set_state("light.a", "off", json!({}));
+        f.set_state("light.b", "on", json!({}));
+        f.set_state("cover.b", "closed", json!({ "device_class": "blind" }));
+        f.set_state("switch.pump", "off", json!({}));
+        let area_leaf = |f: &Fixture| {
+            let view = f.ui.get_views().row_data(0).unwrap();
+            let columns = view.rows.row_data(0).unwrap().sections;
+            let cards = columns.row_data(0).unwrap().rows.row_data(0).unwrap().cards;
+            cards.row_data(0).unwrap().leaf
+        };
+        let on = |f: &Fixture| -> Vec<bool> {
+            let rows = area_leaf(f).rows;
+            rows.iter().skip(1).map(|r| r.active).collect()
+        };
+        assert_eq!(on(&f), [true, false, false]);
+        let mut tap = |i: usize| {
+            let id = area_leaf(&f).rows.row_data(1 + i).unwrap().entity_id;
+            f.app
+                .borrow_mut()
+                .on_action(&id, ActionKind::Toggle, 0.0, area_leaf(&f).card_id);
+            let Some(HaCommand::CallService(call)) = f.commands().pop() else {
+                panic!("no call");
+            };
+            let target = call.target.unwrap()["entity_id"].to_string();
+            (format!("{}.{}", call.domain, call.service), target)
+        };
+        assert_eq!(
+            tap(0),
+            ("light.turn_off".into(), r#"["light.a","light.b"]"#.into())
+        );
+        assert_eq!(tap(1).0, "cover.open_cover");
+        assert!(tap(2).1.contains("switch.pump"));
+        assert_eq!(on(&f), [true, false, false], "not before HA says so");
+        f.set_state("light.b", "off", json!({}));
+        f.set_state("cover.b", "opening", json!({ "device_class": "blind" }));
+        assert_eq!(on(&f), [false, true, false]);
     }
 
     #[test]
