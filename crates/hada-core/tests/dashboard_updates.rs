@@ -2,6 +2,7 @@
 //! Assistant that serves several connections and lets the test edit its dashboard.
 
 use futures_util::{SinkExt, StreamExt};
+use hada_core::actions::{Action, EntityAction};
 use hada_core::dashboard_cache::{self, cache_key};
 use hada_core::ha::{run, Auth, DashboardSource, HaCommand, HaConfig, HaEvent};
 use hada_core::Dashboard;
@@ -291,4 +292,56 @@ async fn cache_update_check_and_lovelace_updated() {
     cmd_tx.send(HaCommand::Shutdown).unwrap();
     client.await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that takes its time over icons and translations (they are long).
+#[tokio::test]
+async fn states_and_taps_do_not_wait_for_icons_and_translations() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let (called_tx, mut called_rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        send(&mut ws, json!({"type": "auth_required"})).await;
+        let _auth = ws.next().await;
+        send(&mut ws, json!({"type": "auth_ok"})).await;
+        while let Some(Ok(Message::Text(t))) = ws.next().await {
+            let m: Value = serde_json::from_str(t.as_str()).unwrap();
+            let result = match m["type"].as_str().unwrap() {
+                "lovelace/config" => dashboard_json(&["switch.a"]),
+                // Never answered.
+                "frontend/get_icons" | "frontend/get_translations" => continue,
+                "call_service" => {
+                    called_tx.send(m["service"].clone()).unwrap();
+                    Value::Null
+                }
+                _ => Value::Null,
+            };
+            let id = &m["id"];
+            let ok = json!({"id": id, "type": "result", "success": true, "result": result});
+            send(&mut ws, ok).await;
+            if m["type"] == "subscribe_entities" {
+                let a = json!({"a": {"switch.a": {"s": "on", "a": {}}}});
+                send(&mut ws, json!({"id": id, "type": "event", "event": a})).await;
+            }
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!("hada-slow-{}", std::process::id()));
+    let (ev_tx, mut events) = mpsc::unbounded_channel();
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let mut cfg = config(&base_url, &dir, None);
+    cfg.dashboard_cache = None;
+    let client = tokio::spawn(run(cfg, cmd_rx, move |e| {
+        let _ = ev_tx.send(e);
+    }));
+    until_entities(&mut events).await;
+    let toggle = EntityAction::new("switch.a", Action::Toggle);
+    let call = toggle.to_service_call().unwrap();
+    cmd_tx.send(HaCommand::CallService(call)).unwrap();
+    let called = tokio::time::timeout(Duration::from_secs(5), called_rx.recv()).await;
+    assert_eq!(called.expect("the tap arrives"), Some(json!("toggle")));
+    cmd_tx.send(HaCommand::Shutdown).unwrap();
+    client.await.unwrap();
 }

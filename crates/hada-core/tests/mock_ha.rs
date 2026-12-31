@@ -331,7 +331,7 @@ async fn full_session_against_mock_ha() {
         _ => unreachable!(),
     }
 
-    // Light favourites: the lights' registry entries, before subscribing.
+    // Light favourites: the lights' registry entries.
     match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::LightFavorites(_))).await {
         HaEvent::LightFavorites(f) => {
             assert_eq!(f["light.desk_strip"].as_ref().map(Vec::len), Some(7));
