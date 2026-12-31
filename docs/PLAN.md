@@ -20,21 +20,12 @@ them.
 
 ## P1: common dashboards show it wrong or cannot use it
 
-### P1.1 `navigate` actions and subviews — todo
-A `navigate` tap, hold or double-tap action is parsed (`ActionSpec::Navigate`)
-but never run, so buttons and tiles that switch views do nothing. Subviews
-(`subview: true`) are listed in the view bar like any other view, which HA
-does not do, and have no back button.
-- Run `navigation_path` when it names a view of the shown dashboard
-  (`/<dashboard>/<view path>` or `<view path>`, with or without `#anchor`).
-- A path to another dashboard: load that dashboard and view, as HA does; back
-  returns to the one before.
-- Subviews: left out of the view bar. On one, the bar shows its title and a
-  back arrow (no icon), as HA does; back goes to `back_path`, or else to the
-  previous view.
-- Done when: a button with `navigate` opens its view, a subview opens and goes
-  back, and a link to another dashboard switches to it, in tests and in the
-  app.
+### P1.1 `navigate` to another dashboard — partial
+`navigate` opens the views of the dashboard shown, and subviews have their way
+back. A `navigation_path` to another dashboard does nothing.
+- Load that dashboard and view, as HA does; back returns to the one before.
+- Done when: a link to another dashboard switches to it and back, in tests and
+  in the app.
 
 ### P1.2 `hold_action` and `double_tap_action` — todo
 `hold_action` is read into `CardConfig` and then ignored; `double_tap_action`

@@ -25,7 +25,10 @@ pub struct View {
     pub title: String,
     pub path: String,
     pub icon: Option<String>,
+    /// Not in the rail; it has a way back instead.
     pub subview: bool,
+    /// Where that goes, if not to the view before.
+    pub back_path: Option<String>,
     pub badges: Vec<Badge>,
     pub layout: Layout,
 }
@@ -650,11 +653,12 @@ pub enum ActionSpec {
 }
 
 impl ActionSpec {
-    /// Whether hada can run it: a toggle or a service call, asked about or not.
+    /// Whether hada can run it: a toggle, a service call or another view, asked
+    /// about or not.
     pub fn runs(&self) -> bool {
         matches!(
             self.unconfirmed(),
-            ActionSpec::Toggle | ActionSpec::PerformAction { .. }
+            ActionSpec::Toggle | ActionSpec::PerformAction { .. } | ActionSpec::Navigate(_)
         )
     }
 
@@ -750,6 +754,33 @@ impl Dashboard {
         let mut any = false;
         self.for_each_visibility(&mut |cs| any |= cs.iter().any(Condition::uses_screen));
         any
+    }
+
+    /// The view shown when none is named.
+    pub fn first_view(&self) -> usize {
+        self.views.iter().position(|v| !v.subview).unwrap_or(0)
+    }
+
+    /// The view a `navigation_path` names, on the dashboard at `own` (`None` = the
+    /// default one); `None` when it leads elsewhere.
+    pub fn view_at(&self, path: &str, own: Option<&str>) -> Option<usize> {
+        let path = path.split(['?', '#']).next()?;
+        let view = match path.strip_prefix('/') {
+            Some(p) => {
+                let (dashboard, view) = p.split_once('/').unwrap_or((p, ""));
+                if dashboard != own.unwrap_or("lovelace") {
+                    return None;
+                }
+                view.trim_end_matches('/')
+            }
+            None if path.is_empty() => return None,
+            None => path.trim_end_matches('/'),
+        };
+        if view.is_empty() {
+            return Some(self.first_view());
+        }
+        let named = self.views.iter().position(|v| v.path == view);
+        named.or_else(|| view.parse().ok().filter(|i| *i < self.views.len()))
     }
 
     /// Find a view by `path` or (case-insensitive) title; falls back to index.

@@ -98,6 +98,9 @@ pub fn start_session(
         &cfg.language,
         Some(cfg.base_url.clone()),
     );
+    if let DashboardSource::Remote { url_path } = &cfg.source {
+        app.borrow_mut().url_path = url_path.clone();
+    }
     // A local or cached dashboard is shown right away, even before Home Assistant answers.
     if let DashboardSource::Local(d) = &cfg.source {
         app.borrow_mut().set_dashboard(d.clone());

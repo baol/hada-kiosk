@@ -47,9 +47,19 @@ pub fn scroll_to(ui: &AppWindow, y: f32) {
     ui.set_scroll_requests(ui.get_scroll_requests().wrapping_add(1));
 }
 
+/// What a question is about.
+enum Asked {
+    Call(Option<Arc<str>>, ServiceCall),
+    Navigate(String),
+}
+
 pub struct App {
-    /// Waiting for a yes: the entity acted on and what to call.
-    asked: Option<(Option<Arc<str>>, ServiceCall)>,
+    /// Waiting for a yes.
+    asked: Option<Asked>,
+    /// The dashboard's path in Home Assistant; `None` = the default one.
+    pub url_path: Option<String>,
+    /// Paths of the views left for the subview on screen, oldest first.
+    came_from: Vec<String>,
     ui: slint::Weak<AppWindow>,
     cmd_tx: Option<UnboundedSender<HaCommand>>,
     pub store: StateStore,
@@ -175,6 +185,8 @@ impl App {
             ui: ui.as_weak(),
             cmd_tx,
             asked: None,
+            url_path: None,
+            came_from: Vec::new(),
             store: StateStore::new(),
             icons,
             dashboard: None,
@@ -258,6 +270,7 @@ impl App {
             with_app(|app| app.graph_width(card_id, width));
         });
         ui.on_view_changed(|| with_app(|app| app.view_changed()));
+        ui.on_back(|| with_app(|app| app.go_back()));
         ui.on_relayout(|width| {
             with_app(|app| app.on_relayout(width));
         });
@@ -501,6 +514,9 @@ impl App {
         }
         tracing::info!("building UI for {} views", d.views.len());
         self.store.keep_attributes(d.extra_attributes());
+        if let (None, Some(ui)) = (&self.dashboard, self.ui()) {
+            ui.set_current_view(d.first_view() as i32);
+        }
         self.dashboard = Some(d);
         self.rebuild();
     }
@@ -533,6 +549,47 @@ impl App {
     fn current_view(&self) -> usize {
         let i = self.ui().map_or(0, |ui| ui.get_current_view());
         usize::try_from(i).unwrap_or(0)
+    }
+
+    /// Show the view a `navigation_path` names.
+    fn navigate(&mut self, path: &str) {
+        let (Some(ui), Some(d)) = (self.ui(), &self.dashboard) else {
+            return;
+        };
+        let Some(to) = d.view_at(path, self.url_path.as_deref()) else {
+            tracing::warn!("{path:?} is no view of this dashboard");
+            return;
+        };
+        let from = self.current_view();
+        if to == from {
+            return;
+        }
+        if !d.views[to].subview {
+            self.came_from.clear();
+        } else if let Some(v) = d.views.get(from) {
+            self.came_from.push(v.path.clone());
+        }
+        ui.set_current_view(to as i32);
+    }
+
+    /// Leave a subview: to its `back_path`, or else to the view before it.
+    fn go_back(&mut self) {
+        let (Some(ui), Some(d)) = (self.ui(), &self.dashboard) else {
+            return;
+        };
+        let from = self.current_view();
+        let own = self.url_path.as_deref();
+        let set = d.views.get(from).and_then(|v| v.back_path.as_deref());
+        let mut to = set.and_then(|p| d.view_at(p, own));
+        // An edit can have removed a view on the way.
+        while let (None, Some(path)) = (to, self.came_from.pop()) {
+            to = d.views.iter().position(|v| v.path == path);
+        }
+        let to = to.unwrap_or_else(|| d.first_view());
+        if !d.views.get(to).is_some_and(|v| v.subview) {
+            self.came_from.clear();
+        }
+        ui.set_current_view(to as i32);
     }
 
     /// Bring the graphs and cameras of the view shown now up to date: they are
@@ -693,9 +750,12 @@ impl App {
                     tracing::warn!("view {key:?} not found; showing the first view");
                 }
             }
+            let tabs = (0..).zip(&d.views).filter(|(_, v)| !v.subview);
+            let tabs: Vec<i32> = tabs.map(|(i, _)| i).collect();
+            ui.set_tabs(ModelRc::from(Rc::new(VecModel::from(tabs))));
             let cur = ui.get_current_view();
             if cur < 0 || cur as usize >= d.views.len() {
-                ui.set_current_view(0);
+                ui.set_current_view(d.first_view() as i32);
             }
         }
     }
@@ -1659,6 +1719,16 @@ impl App {
 
     /// Run a configured action, after its question if it has one.
     fn run_tap(&mut self, tap: &TapAction) {
+        if let Some(ActionSpec::Navigate(path)) = tap.spec.as_ref().map(ActionSpec::unconfirmed) {
+            match &tap.spec {
+                Some(ActionSpec::Confirm { text, .. }) => {
+                    let question = text.clone().unwrap_or_else(|| self.ask_view(path));
+                    self.ask(&question, Asked::Navigate(path.clone()));
+                }
+                _ => self.navigate(path),
+            }
+            return;
+        }
         let target = tap.entity.as_deref().unwrap_or("");
         let ea = match (tap.spec.as_ref().map(ActionSpec::unconfirmed), &tap.entity) {
             (Some(spec @ (ActionSpec::PerformAction { .. } | ActionSpec::Toggle)), _) => {
@@ -1674,10 +1744,18 @@ impl App {
         match &tap.spec {
             Some(ActionSpec::Confirm { text, .. }) => {
                 let question = text.clone().unwrap_or_else(|| self.question(tap, &call));
-                self.ask(&question, tap.entity.clone(), call);
+                self.ask(&question, Asked::Call(tap.entity.clone(), call));
             }
             _ => self.run_call(tap.entity.as_ref(), call),
         }
+    }
+
+    /// The question before opening a view, when `confirmation` has no text.
+    fn ask_view(&self, path: &str) -> String {
+        let d = self.dashboard.as_ref();
+        let view = d.and_then(|d| d.views.get(d.view_at(path, self.url_path.as_deref())?));
+        let name = view.map_or(path, |v| v.title.as_str());
+        self.locale.ask_open.replace("{name}", name)
     }
 
     /// The question for an action whose `confirmation` has no text.
@@ -1702,8 +1780,8 @@ impl App {
             .replace("{name}", &name.unwrap_or_default())
     }
 
-    /// Ask before `call`, with "yes" in the other half of the window than the tap.
-    fn ask(&mut self, text: &str, entity: Option<Arc<str>>, call: ServiceCall) {
+    /// Ask before `what`, with "yes" in the other half of the window than the tap.
+    fn ask(&mut self, text: &str, what: Asked) {
         let Some(ui) = self.ui() else { return };
         let window = ui.window();
         let height = window.size().to_logical(window.scale_factor()).height;
@@ -1713,15 +1791,17 @@ impl App {
         question.set_no(self.locale.no.into());
         question.set_yes_below(ui.global::<LastTap>().get_y() < height / 2.0);
         question.set_open(true);
-        self.asked = Some((entity, call));
+        self.asked = Some(what);
     }
 
     fn answer(&mut self, yes: bool) {
         if let Some(ui) = self.ui() {
             ui.global::<Question>().set_open(false);
         }
-        if let Some((entity, call)) = self.asked.take().filter(|_| yes) {
-            self.run_call(entity.as_ref(), call);
+        match self.asked.take().filter(|_| yes) {
+            Some(Asked::Call(entity, call)) => self.run_call(entity.as_ref(), call),
+            Some(Asked::Navigate(path)) => self.navigate(&path),
+            None => {}
         }
     }
 
@@ -1780,7 +1860,7 @@ impl App {
                 let text = self.locale.ask_open.replace("{name}", &name);
                 if let Some(call) = EntityAction::new(entity_id, Action::OpenLock).to_service_call()
                 {
-                    self.ask(&text, Some(id), call);
+                    self.ask(&text, Asked::Call(Some(id), call));
                 }
                 return;
             }
@@ -1838,6 +1918,11 @@ impl App {
                 let tap = ctx.row_actions.get(entity_id);
                 if let Some(tap) = tap
                     .filter(|t| t.spec.as_ref().is_some_and(ActionSpec::runs))
+                    // The switch still switches; the rest of the row leads there.
+                    .filter(|t| {
+                        let spec = t.spec.as_ref().map(ActionSpec::unconfirmed);
+                        !matches!(spec, Some(ActionSpec::Navigate(_)))
+                    })
                     .cloned()
                 {
                     self.run_tap(&tap);
@@ -3408,6 +3493,151 @@ views:
         assert_eq!(f.ui.get_scroll_y(), 0.0);
         f.draw();
         assert_eq!(f.ui.get_scroll_y(), 0.0);
+    }
+
+    const SUBVIEWS: &str = r#"
+views:
+  - title: Hidden
+    path: hidden
+    subview: true
+  - title: Home
+    path: home
+    cards:
+      - type: button
+        name: More
+        tap_action: { action: navigate, navigation_path: /lovelace/lamps }
+      - type: tile
+        entity: sensor.a
+        tap_action: { action: navigate, navigation_path: "/lovelace/garden#top" }
+      - type: button
+        name: Sure
+        tap_action: { action: navigate, navigation_path: garden, confirmation: true }
+      - type: entities
+        entities:
+          - entity: input_boolean.x
+            tap_action: { action: navigate, navigation_path: garden }
+      - type: button
+        name: Elsewhere
+        tap_action: { action: navigate, navigation_path: /other/lamps }
+  - title: Lamps
+    path: lamps
+    subview: true
+    cards:
+      - type: button
+        name: One
+        tap_action: { action: navigate, navigation_path: lamp }
+  - title: Garden
+    path: garden
+  - title: Lamp
+    path: lamp
+    subview: true
+  - title: Cellar
+    path: cellar
+    subview: true
+    back_path: /lovelace/garden
+"#;
+
+    impl Fixture {
+        fn view(&self) -> String {
+            let view = self
+                .ui
+                .get_views()
+                .row_data(self.ui.get_current_view() as usize);
+            view.unwrap().path.into()
+        }
+
+        /// Tap the action named so, or else the one of this entity.
+        fn follow(&self, name: &str) {
+            let (card, key) = {
+                let app = self.app.borrow();
+                let cards = &app.built.as_ref().unwrap().cards;
+                let is = |t: &TapAction| {
+                    t.name.as_deref() == Some(name) || t.entity.as_deref() == Some(name)
+                };
+                let mut keys = cards.iter().enumerate().flat_map(|(i, c)| {
+                    let of_card = c.row_actions.iter().filter(|(_, t)| is(t));
+                    of_card.map(move |(k, _)| (i as i32, k.clone()))
+                });
+                keys.next().unwrap()
+            };
+            let actions = self.ui.global::<Actions>();
+            actions.invoke_action(key.into(), ActionKind::RowAction, 0.0, card);
+        }
+    }
+
+    #[test]
+    fn navigate_opens_a_view() {
+        let mut f = fixture(SUBVIEWS);
+        assert_eq!(f.view(), "home", "the first view that is no subview");
+        f.follow("sensor.a");
+        assert_eq!(f.view(), "garden");
+        f.ui.set_current_view(1);
+        f.follow("input_boolean.x");
+        assert_eq!(f.view(), "garden");
+        f.ui.set_current_view(1);
+        f.follow("Sure");
+        assert_eq!(f.view(), "home", "asks first");
+        assert_eq!(f.ui.global::<Question>().get_text(), "Open Garden?");
+        assert!(f.answer(false).is_empty());
+        assert_eq!(f.view(), "home");
+        f.follow("Sure");
+        f.answer(true);
+        assert_eq!(f.view(), "garden");
+        // The view of that name on this dashboard is another one.
+        f.ui.set_current_view(1);
+        f.follow("Elsewhere");
+        assert_eq!(f.view(), "home");
+        assert!(f.calls().is_empty());
+    }
+
+    #[test]
+    fn a_switch_whose_row_navigates_still_switches() {
+        let mut f = fixture(SUBVIEWS);
+        f.calls();
+        let actions = f.ui.global::<Actions>();
+        actions.invoke_action("input_boolean.x".into(), ActionKind::Toggle, 0.0, 3);
+        assert_eq!(f.calls(), ["input_boolean.toggle"]);
+        assert_eq!(f.view(), "home");
+    }
+
+    #[test]
+    fn a_subview_goes_back_the_way_it_was_reached() {
+        let f = fixture(SUBVIEWS);
+        f.follow("More");
+        assert_eq!(f.view(), "lamps");
+        f.follow("One");
+        assert_eq!(f.view(), "lamp");
+        f.ui.invoke_back();
+        assert_eq!(f.view(), "lamps");
+        f.ui.invoke_back();
+        assert_eq!(f.view(), "home");
+        // Shown from the start: `back_path`, or else the first view.
+        f.ui.set_current_view(5);
+        f.ui.invoke_back();
+        assert_eq!(f.view(), "garden");
+        f.ui.set_current_view(2);
+        f.ui.invoke_back();
+        assert_eq!(f.view(), "home");
+    }
+
+    #[test]
+    fn the_rail_has_no_subviews_and_on_one_only_the_way_back() {
+        let f = fixture(SUBVIEWS);
+        f.draw();
+        // Tabs are 76 px apart: Home, then Garden.
+        f.tap(52.0, 120.0);
+        assert_eq!(f.view(), "garden");
+        f.draw();
+        f.tap(52.0, 200.0);
+        assert_eq!(f.view(), "garden", "no third tab");
+        f.tap(52.0, 44.0);
+        assert_eq!(f.view(), "home");
+        f.follow("More");
+        f.draw();
+        f.tap(52.0, 120.0);
+        assert_eq!(f.view(), "lamps", "no tabs");
+        f.tap(52.0, 44.0);
+        assert_eq!(f.view(), "home");
     }
 
     #[test]

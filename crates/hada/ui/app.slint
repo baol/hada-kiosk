@@ -330,6 +330,11 @@ export component AppWindow inherits Window {
 
     in property <[ViewData]> views: [];
     in-out property <int> current-view: 0;
+    // The views with a tab in the rail (indices into `views`).
+    in property <[int]> tabs: [];
+    property <ViewData> on-screen: root.views[root.current-view];
+    // The arrow in a subview's rail.
+    callback back();
     in property <string> status-text: "Connecting…";
     in property <bool> connected: false;
     in property <bool> show-status: true;
@@ -378,8 +383,12 @@ export component AppWindow inherits Window {
             padding-left: 8px + root.inset-left;
             spacing: 4px;
             alignment: start;
-            for v[i] in root.views: RailItem {
-                view: v;
+            if root.on-screen.subview: RailItem {
+                view: { title: root.on-screen.title, glyph: "\u{F004D}" };  // arrow-left
+                clicked => { root.back(); }
+            }
+            for i in root.on-screen.subview ? [] : root.tabs: RailItem {
+                view: root.views[i];
                 selected: i == root.current-view;
                 clicked => { root.current-view = i; }
             }
@@ -390,8 +399,13 @@ export component AppWindow inherits Window {
             padding: 8px;
             padding-top: 8px + root.inset-top;
             spacing: 4px;
-            for v[i] in root.views: RailItem {
-                view: v;
+            if root.on-screen.subview: RailItem {
+                view: { title: root.on-screen.title, glyph: "\u{F004D}" };  // arrow-left
+                horizontal: true;
+                clicked => { root.back(); }
+            }
+            for i in root.on-screen.subview ? [] : root.tabs: RailItem {
+                view: root.views[i];
                 horizontal: true;
                 selected: i == root.current-view;
                 clicked => { root.current-view = i; }
