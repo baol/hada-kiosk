@@ -86,17 +86,6 @@ whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well,
   with tests in `normalise.rs`.
 
-### P1.6 `tap_action` of tiles and glance items — todo
-A tile's `tap_action` is not read: its header toggles by `icon_tap_action` (or
-by default, for an entity that can be toggled), and a tile of a script or with
-`perform-action` does nothing. Glance items toggle whatever their `tap_action`
-says, also when it is `none` or asks for a confirmation.
-- A tap on a tile runs its `tap_action`, a tap on its icon the
-  `icon_tap_action`, with HA's defaults; more-info does nothing.
-- Done when: a script tile with `perform-action` runs, one with a
-  `confirmation` asks first, and a glance item follows its `tap_action`, with
-  tests.
-
 ### P1.7 `visibility` of badges — todo
 Cards and sections follow their `visibility` conditions; badges do not read
 them, so a badge meant for one state always shows.
@@ -160,6 +149,10 @@ registries when hada connects. A change made in Home Assistant afterwards
 (an entity moved to another area, a favourite colour added) shows only after
 the next reconnect. Done: hada follows `entity_registry_updated` (and the
 area and device registry events for areas) and reads what changed again.
+
+### P2.6 Stacks in a panel view — todo
+A vertical stack in a `type: panel` view can be as narrow as its content (a
+tile above a glance card) instead of filling the view as in HA.
 
 ## P3: looks, custom cards and the rest
 

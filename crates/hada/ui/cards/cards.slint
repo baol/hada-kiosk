@@ -446,9 +446,46 @@ component FeatureRow {
     }
 }
 
+// A tile's icon. It keeps its taps to itself, also when they do nothing: the
+// tile's own action may be another one.
+component TileIcon {
+    in property <LeafCard> card;
+    property <RowData> main: root.card.rows[0];
+    width: 40px;
+    height: 40px;
+    IconCircle {
+        glyph: root.main.glyph;
+        active: root.main.active;
+        dim: root.main.unavailable;
+    }
+    if root.card.icon-taps || root.main.tappable: TouchArea {
+        // A little larger than the circle, for a finger.
+        x: -8px;
+        y: -8px;
+        width: 56px;
+        height: 56px;
+        clicked => {
+            if (root.card.icon-taps && !root.main.unavailable) {
+                LastTap.y = self.absolute-position.y + self.mouse-y;
+                Actions.action("icon", ActionKind.row-action, 0, root.card.card-id);
+            }
+        }
+    }
+}
+
 export component TileCard inherits Card {
     in property <LeafCard> card;
     property <RowData> main: root.card.rows[0];
+    // Under the content: the icon and the features take their own taps. Beside
+    // features only the header is tapped, so a slip next to a slider does nothing.
+    if root.main.tappable: TouchArea {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.card.features.length == 0 ? parent.height : min(root.card.vertical ? 104px : 64px, parent.height);
+        enabled: !root.main.unavailable;
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action("tap", ActionKind.row-action, 0, root.card.card-id); }
+    }
     // One layout as the card's direct child, so its height reaches the card
     // (masonry views size cards by their content); the two headers are inside.
     VerticalLayout {
@@ -463,11 +500,7 @@ export component TileCard inherits Card {
             spacing: 6px;
             HorizontalLayout {
                 alignment: center;
-                IconCircle {
-                    glyph: root.main.glyph;
-                    active: root.main.active;
-                    dim: root.main.unavailable;
-                }
+                TileIcon { card: root.card; }
             }
             // `name: ""` hides the name, as in HA.
             if root.main.name != "": Text {
@@ -486,11 +519,7 @@ export component TileCard inherits Card {
         }
         if !root.card.vertical: HorizontalLayout {
             spacing: 12px;
-            IconCircle {
-                glyph: root.main.glyph;
-                active: root.main.active;
-                dim: root.main.unavailable;
-            }
+            TileIcon { card: root.card; }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
@@ -507,17 +536,8 @@ export component TileCard inherits Card {
         }
         for f in root.card.features: FeatureRow { feature: f; card-id: root.card.card-id; }
     }
-    // Tap on the header area toggles toggleable entities (HA icon_tap_action default).
-    if root.card.tap-toggles: TouchArea {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: min(64px, parent.height);
-        enabled: !root.main.unavailable;
-        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action("tap", ActionKind.row-action, 0, root.card.card-id); }
-    }
     // A select tile lists its options on a tap, as HA's more-info dialog would.
-    if root.main.control == ControlKind.select: TouchArea {
+    if root.main.control == ControlKind.select && !root.main.tappable: TouchArea {
         x: 0;
         y: 0;
         width: parent.width;
@@ -552,6 +572,8 @@ component GlanceItem {
     in property <bool> show-icon;
     in property <bool> show-state;
     in property <int> card-id;
+    // The key of its action ("item:0", …).
+    in property <string> key;
     min-width: 72px;
     VerticalLayout {
         alignment: center;
@@ -578,11 +600,11 @@ component GlanceItem {
             overflow: elide;
         }
     }
-    if root.item.control == ControlKind.toggle || root.item.control == ControlKind.run || root.item.control == ControlKind.press: TouchArea {
+    if root.item.tappable: TouchArea {
         enabled: !root.item.unavailable;
-        clicked => { Actions.action(root.item.entity-id, ActionKind.toggle, 0, root.card-id); }
+        clicked => { LastTap.y = self.absolute-position.y + self.mouse-y; Actions.action(root.key, ActionKind.row-action, 0, root.card-id); }
     }
-    if root.item.control == ControlKind.select: TouchArea {
+    if root.item.control == ControlKind.select && !root.item.tappable: TouchArea {
         enabled: !root.item.unavailable;
         clicked => { Actions.open-select(root.item.entity-id, 0); }
     }
@@ -597,7 +619,8 @@ export component GlanceCard inherits Card {
         if root.card.title != "": CardTitle { text: root.card.title; height: 40px; }
         GridLayout {
             spacing: 4px;
-            for r in root.card.rows: GlanceItem {
+            for r[i] in root.card.rows: GlanceItem {
+                key: "item:\{i}";
                 row: r.grid-row;
                 col: r.grid-col;
                 item: r;

@@ -191,7 +191,7 @@ pub struct CardCtx {
     /// Entities behind the header toggle.
     pub header_ids: Vec<Arc<str>>,
     /// Synthetic row keys → configured actions (button rows / button cards);
-    /// "tap" is a tile's header.
+    /// "tap" and "icon" are a tile's, "item:0"… a glance card's.
     pub row_actions: HashMap<String, TapAction>,
 }
 
@@ -1125,16 +1125,19 @@ impl Builder<'_> {
                 hide_state,
                 vertical,
                 tap,
+                icon_tap,
                 state_content,
             } => {
                 leaf.kind = 0;
                 leaf.hide_state = *hide_state;
                 leaf.vertical = *vertical;
-                if let Some(tap) = tap {
-                    leaf.tap_toggles = true;
-                    self.cards[card_id]
-                        .row_actions
-                        .insert("tap".into(), TapAction::on(entity, tap));
+                leaf.icon_taps = icon_tap.is_some();
+                for (key, action) in [("tap", tap), ("icon", icon_tap)] {
+                    if let Some(a) = action {
+                        self.cards[card_id]
+                            .row_actions
+                            .insert(key.into(), TapAction::on(entity, a));
+                    }
                 }
                 // A select tile lists its options on a tap, so its row carries the control.
                 let interactive = domain::is_select(entity.domain());
@@ -1153,6 +1156,10 @@ impl Builder<'_> {
                         },
                         0,
                     );
+                }
+                if let Some(mut row) = rows_model.row_data(0).filter(|_| tap.is_some()) {
+                    row.tappable = true;
+                    rows_model.set_row_data(0, row);
                 }
                 for f in features {
                     if matches!(f, Feature::Unknown(name) if { tracing::info!("ignoring unsupported tile feature {name}"); true })
@@ -1207,6 +1214,7 @@ impl Builder<'_> {
             }
             CardKind::Glance {
                 items,
+                taps,
                 show_name,
                 show_icon,
                 show_state,
@@ -1224,6 +1232,12 @@ impl Builder<'_> {
                     let mut row = self.entity_row(e, true, None, 0);
                     row.grid_row = (i / cols) as i32;
                     row.grid_col = (i % cols) as i32;
+                    if let Some(tap) = taps.get(i).and_then(Option::as_ref) {
+                        row.tappable = true;
+                        self.cards[card_id]
+                            .row_actions
+                            .insert(format!("item:{i}"), TapAction::on(e, tap));
+                    }
                     let idx = rows_model.row_count();
                     rows_model.push(row);
                     self.index

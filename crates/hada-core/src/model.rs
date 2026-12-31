@@ -134,9 +134,10 @@ pub enum CardKind {
         features: Vec<Feature>,
         hide_state: bool,
         vertical: bool,
-        /// A tap on the tile's header: toggles the entity (HA's default
-        /// `icon_tap_action`), perhaps after a question; `None` = nothing.
+        /// A tap on the tile (`tap_action`); `None` = nothing.
         tap: Option<ActionSpec>,
+        /// A tap on its icon (`icon_tap_action`); `None` = nothing.
+        icon_tap: Option<ActionSpec>,
         /// `state_content`: what the second line shows, in order (`state`,
         /// `last_changed`, `last_updated` or attribute names); empty = the state.
         state_content: Vec<String>,
@@ -150,6 +151,8 @@ pub enum CardKind {
     },
     Glance {
         items: Vec<EntityRef>,
+        /// What a tap on each of the `items` does.
+        taps: Vec<Option<ActionSpec>>,
         show_name: bool,
         show_icon: bool,
         show_state: bool,
@@ -554,6 +557,14 @@ pub enum ActionSpec {
 }
 
 impl ActionSpec {
+    /// Whether hada can run it: a toggle or a service call, asked about or not.
+    pub fn runs(&self) -> bool {
+        matches!(
+            self.unconfirmed(),
+            ActionSpec::Toggle | ActionSpec::PerformAction { .. }
+        )
+    }
+
     /// The action itself, without the question before it.
     pub fn unconfirmed(&self) -> &ActionSpec {
         match self {
