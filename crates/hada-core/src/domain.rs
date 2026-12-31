@@ -162,12 +162,13 @@ pub fn state_word(entity_id: &str, st: &EntityState, tr: Option<&Translations>) 
 }
 
 /// `state_content` names that are not attributes.
-pub const STATE_CONTENT_BUILTINS: &[&str] = &["state", "last_changed", "last_updated"];
+pub const STATE_CONTENT_BUILTINS: &[&str] = &["state", "name", "last_changed", "last_updated"];
 
 /// A tile's second line from its `state_content`: the parts joined by " · ", as
 /// HA does. Missing or empty attributes are left out; with nothing left, the state.
 pub fn state_content_text(
     entity_id: &str,
+    name: &str,
     st: &EntityState,
     parts: &[String],
     now: f64,
@@ -177,6 +178,7 @@ pub fn state_content_text(
         .iter()
         .filter_map(|p| match p.as_str() {
             "state" => Some(format_state_tr(entity_id, st, now, tr)),
+            "name" => Some(name.to_string()),
             "last_changed" => Some(timefmt::relative(st.last_changed, now)),
             "last_updated" => Some(timefmt::relative(st.last_updated, now)),
             attr => match st.attributes.get(attr)? {
@@ -1055,7 +1057,8 @@ mod tests {
             .with_attr("album", json!(""))
             .with_attr("track", json!(3));
         let parts = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let text = |p: &[&str]| state_content_text("sensor.np", &np, &parts(p), 0.0, None);
+        let text =
+            |p: &[&str]| state_content_text("sensor.np", "Player", &np, &parts(p), 0.0, None);
         assert_eq!(text(&["state", "artist"]), "Lumen · Tessellate");
         assert_eq!(
             text(&["artist", "album", "missing", "track"]),

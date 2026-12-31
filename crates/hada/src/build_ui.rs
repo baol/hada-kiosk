@@ -104,6 +104,7 @@ pub struct RowSpec {
 pub enum Tint {
     Tile(Option<Rgb>),
     Badge(Option<Rgb>),
+    Heading(HeadingColor),
 }
 
 fn color([r, g, b]: Rgb) -> slint::Color {
@@ -1378,15 +1379,20 @@ impl Builder<'_> {
                     control: ControlKind::None,
                     ..RowData::default()
                 });
-                for e in badges {
+                let shown: Vec<&HeadingBadge> = badges
+                    .iter()
+                    .filter(|b| self.shown(&b.visibility))
+                    .collect();
+                for b in shown {
+                    let e = &b.entity;
                     let spec = RowSpec {
                         entity: e.clone(),
                         interactive: false,
                         action_name: None,
                         attribute: None,
-                        hide: Some((true, false, false)),
-                        state_content: Vec::new(),
-                        tint: None,
+                        hide: Some((true, !b.show_state, !b.show_icon)),
+                        state_content: b.state_content.clone(),
+                        tint: Some(Tint::Heading(b.color)),
                     };
                     let mut row = RowData::default();
                     fill_row(
@@ -2225,7 +2231,7 @@ pub fn fill_row(
                 format!("{prefix}{}{suffix}", v.unwrap_or_else(|| "—".into())).into()
             } else if !spec.state_content.is_empty() {
                 let now = hada_core::timefmt::now_unix();
-                domain::state_content_text(id, s, &spec.state_content, now, tr).into()
+                domain::state_content_text(id, &row.name, s, &spec.state_content, now, tr).into()
             } else {
                 domain::format_state_tr(id, s, hada_core::timefmt::now_unix(), tr).into()
             };
@@ -2240,10 +2246,14 @@ pub fn fill_row(
     }
     row.pending = false;
     if let Some(tint) = spec.tint {
-        row.tint = color(match tint {
-            Tint::Tile(c) => state_color::tile(id, st, c),
-            Tint::Badge(c) => state_color::badge(id, st, c),
-        });
+        row.tint = match tint {
+            Tint::Tile(c) => color(state_color::tile(id, st, c)),
+            Tint::Badge(c) => color(state_color::badge(id, st, c)),
+            // Transparent: the text's colour.
+            Tint::Heading(c) => state_color::heading_badge(id, st, c)
+                .map(color)
+                .unwrap_or_default(),
+        };
     }
     if let Some((hide_name, hide_state, hide_icon)) = spec.hide {
         if hide_name {

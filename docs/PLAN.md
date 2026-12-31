@@ -86,10 +86,6 @@ whose action is more-info does nothing.
 - Done when: every place that runs `tap_action` runs the other two as well,
   with tests in `normalise.rs`.
 
-### P1.10 Icons and names of heading badges — todo
-A heading's entity badges read only `entity`: their `icon`, `name`, `color`,
-`show_icon`, `show_state` and `visibility` are ignored.
-
 ## P2: less common cards and options
 
 ### P2.1 Missing built-in cards — todo
@@ -134,6 +130,12 @@ area and device registry events for areas) and reads what changed again.
 ### P2.6 Stacks in a panel view — todo
 A vertical stack in a `type: panel` view can be as narrow as its content (a
 tile above a glance card) instead of filling the view as in HA.
+
+### P2.7 Taps and buttons beside a heading — todo
+A heading's entity badges ignore their `tap_action`, and its badges of
+`type: button` are not shown.
+- Done when: a badge runs its `tap_action` (none by default) and a button shows
+  its icon, text and colour and runs its action, with tests.
 
 ## P3: looks, custom cards and the rest
 
