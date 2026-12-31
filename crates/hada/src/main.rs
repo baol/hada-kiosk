@@ -389,11 +389,15 @@ fn screenshot(
                     .and_then(hada_core::weather::ForecastType::parse)
                     .context("forecast fixture: \"type\" must be daily, hourly or twice_daily")?;
                 let items = hada_core::weather::parse_forecast(&v["forecast"]);
-                a.handle(HaEvent::Forecast {
-                    entity_id,
-                    forecast_type,
-                    items,
-                });
+                // For the cards that name this type, and those that name none.
+                for wanted in [None, Some(forecast_type)] {
+                    a.handle(HaEvent::Forecast {
+                        entity_id: entity_id.clone(),
+                        wanted,
+                        forecast_type,
+                        items: items.clone(),
+                    });
+                }
             }
         }
         if let Some(p) = templates {

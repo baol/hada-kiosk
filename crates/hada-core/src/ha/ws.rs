@@ -120,6 +120,9 @@ pub enum HaEvent {
     /// Forecast of one weather entity (`weather/subscribe_forecast`), pushed on every update.
     Forecast {
         entity_id: String,
+        /// The type asked for; `None`: any.
+        wanted: Option<ForecastType>,
+        /// The type it is.
         forecast_type: ForecastType,
         items: Vec<ForecastItem>,
     },
@@ -550,11 +553,7 @@ where
         .max()
         .unwrap_or(24);
     let statistics = dashboard.statistics_requests();
-    let weather: Vec<(String, Option<ForecastType>)> = dashboard
-        .weather_entities()
-        .iter()
-        .map(|(k, v)| (k.to_string(), *v))
-        .collect();
+    let forecasts = dashboard.forecasts();
     let templates = dashboard.templates();
 
     // --- areas (best effort): their entities join the subscription ---------
@@ -665,14 +664,15 @@ where
     // Cover walls ask for many covers while scrolling: a few downloads at a time.
     let cover_slots = std::sync::Arc::new(tokio::sync::Semaphore::new(COVER_DOWNLOADS));
     // Forecast subscriptions: awaiting their result (with the types left to try), and active.
-    let mut forecast_pending: HashMap<u64, (String, ForecastType, Vec<ForecastType>)> =
+    type Forecast = (std::sync::Arc<str>, Option<ForecastType>);
+    let mut forecast_pending: HashMap<u64, (Forecast, ForecastType, Vec<ForecastType>)> =
         HashMap::new();
-    let mut forecast_subs: HashMap<u64, (String, ForecastType)> = HashMap::new();
-    for (entity_id, wanted) in &weather {
-        let mut types = ForecastType::candidates(*wanted);
+    let mut forecast_subs: HashMap<u64, (Forecast, ForecastType)> = HashMap::new();
+    for forecast in forecasts {
+        let mut types = ForecastType::candidates(forecast.1);
         let first = types.remove(0);
-        let id = subscribe_forecast(&mut conn, entity_id, first).await?;
-        forecast_pending.insert(id, (entity_id.clone(), first, types));
+        let id = subscribe_forecast(&mut conn, &forecast.0, first).await?;
+        forecast_pending.insert(id, (forecast, first, types));
     }
     // Template subscriptions, by id: their results come as events.
     let mut template_subs: HashMap<u64, Template> = HashMap::new();
@@ -702,7 +702,7 @@ where
                                 .or_else(|| forecast_pending.get(&id).map(|(e, t, _)| (e.clone(), *t)))
                         });
                         match forecast {
-                            Some((entity_id, forecast_type)) => handle_forecast_event(&msg, entity_id, forecast_type, emit),
+                            Some(((entity_id, wanted), got)) => handle_forecast_event(&msg, &entity_id, wanted, got, emit),
                             None if msg.id.is_some_and(|id| template_subs.contains_key(&id)) => {
                                 let template = template_subs[&msg.id.unwrap_or_default()].clone();
                                 if let Some(result) = template_event(&msg) {
@@ -744,15 +744,16 @@ where
                             emit(HaEvent::Template { template: t.clone(), result: Err(error) });
                         } else if msg.id.is_some() && msg.id == lovelace_sub && !msg.success.unwrap_or(false) {
                             tracing::warn!("cannot follow dashboard edits: {:?}", msg.error);
-                        } else if let Some((entity_id, tried, mut rest)) = msg.id.and_then(|id| forecast_pending.remove(&id)) {
+                        } else if let Some((forecast, tried, mut rest)) = msg.id.and_then(|id| forecast_pending.remove(&id)) {
+                            let entity_id = forecast.0.clone();
                             if msg.success.unwrap_or(false) {
                                 tracing::info!("{entity_id}: {} forecast subscribed", tried.as_str());
-                                forecast_subs.insert(msg.id.unwrap_or_default(), (entity_id, tried));
+                                forecast_subs.insert(msg.id.unwrap_or_default(), (forecast, tried));
                             } else if !rest.is_empty() {
                                 let next = rest.remove(0);
                                 tracing::info!("{entity_id}: no {} forecast, trying {}", tried.as_str(), next.as_str());
                                 let id = subscribe_forecast(&mut conn, &entity_id, next).await?;
-                                forecast_pending.insert(id, (entity_id, next, rest));
+                                forecast_pending.insert(id, (forecast, next, rest));
                             } else {
                                 tracing::warn!("{entity_id}: no forecast available: {:?}", msg.error);
                             }
@@ -944,14 +945,16 @@ fn template_event(msg: &Incoming) -> Option<Result<String, String>> {
 /// `{"type": "daily", "forecast": [...] | null}`
 fn handle_forecast_event<F: Fn(HaEvent)>(
     msg: &Incoming,
-    entity_id: String,
+    entity_id: &str,
+    wanted: Option<ForecastType>,
     forecast_type: ForecastType,
     emit: &F,
 ) {
     let Some(ev) = &msg.event else { return };
     let items = parse_forecast(ev.get("forecast").unwrap_or(&Value::Null));
     emit(HaEvent::Forecast {
-        entity_id,
+        entity_id: entity_id.to_string(),
+        wanted,
         forecast_type,
         items,
     });

@@ -2,7 +2,7 @@
 // (Slint structs cannot contain themselves), so a grid card holds `LeafCard`
 // children and nested grids are not representable (they become placeholders).
 
-export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select, mode-buttons, hue-saturation, color-favorites, playback, volume-buttons, position-buttons, open-door, trend-graph, bar-gauge }
+export enum ControlKind { none, toggle, slider, open-close-stop, press, run, install, select, mode-buttons, hue-saturation, color-favorites, playback, volume-buttons, position-buttons, open-door, trend-graph, bar-gauge, forecast }
 
 // Slider semantics (what the float means) – mirrors hada_core::domain::SliderKind.
 export enum SliderKind { brightness-pct, fan-percentage, cover-position, cover-tilt, number, temperature, volume, humidity, color-temp, hue, saturation }
@@ -63,6 +63,23 @@ export struct Track {
     c0: color, c1: color, c2: color, c3: color, c4: color,
 }
 
+// A bar of a day or hour (x: its centre, as a fraction of the width; top, bottom:
+// px), or a dot where there is nothing.
+export struct ForecastBar { x: float, top: float, bottom: float, high: color, low: color, dot: bool }
+export struct ForecastLabel { x: float, text: string }
+
+// A weather tile's forecast: bars, or FeatureData's line in bands of these
+// colours, over the days or hours.
+export struct ForecastPlot {
+    height: float,
+    slots: int,
+    // Temperatures: thin bars with round ends. Else rain: wide and pale.
+    temperature: bool,
+    bars: [ForecastBar],
+    bands: [color],
+    labels: [ForecastLabel],
+}
+
 export struct FeatureData {
     entity-id: string,
     kind: ControlKind,
@@ -98,6 +115,7 @@ export struct FeatureData {
     line: string,
     area: string,
     graph-width: float,
+    forecast: ForecastPlot,
 }
 
 

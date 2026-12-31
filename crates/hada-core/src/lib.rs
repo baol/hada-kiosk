@@ -11,6 +11,7 @@ pub mod color;
 pub mod dashboard_cache;
 pub mod domain;
 pub mod favorites;
+pub mod forecast_tile;
 pub mod ha;
 pub mod history;
 pub mod icons;

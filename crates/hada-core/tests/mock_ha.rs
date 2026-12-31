@@ -411,10 +411,12 @@ async fn full_session_against_mock_ha() {
     match recv_until(&mut ev_rx, |e| matches!(e, HaEvent::Forecast { .. })).await {
         HaEvent::Forecast {
             entity_id,
+            wanted,
             forecast_type,
             items,
         } => {
             assert_eq!(entity_id, "weather.home");
+            assert_eq!(wanted, None);
             assert_eq!(forecast_type, hada_core::weather::ForecastType::Hourly);
             assert_eq!(items.len(), 2);
             assert_eq!(items[0].condition.as_deref(), Some("rainy"));

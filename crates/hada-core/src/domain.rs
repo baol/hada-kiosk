@@ -342,6 +342,8 @@ pub enum Control {
     TrendGraph,
     /// The value's place between the lowest and the highest one, 0 to 1.
     BarGauge(f64),
+    /// Of a weather entity (`crate::forecast_tile`).
+    Forecast,
     /// A media player's playback buttons (`crate::media::playback_buttons`).
     Playback,
     /// − volume + (`step`), and mute.
@@ -987,6 +989,11 @@ pub fn feature_control(entity_id: &str, feature: &Feature, st: Option<&EntitySta
                     _ => Control::None,
                 }
             }
+            _ => Control::None,
+        },
+        // FORECAST_DAILY (1), _HOURLY (2) and _TWICE_DAILY (4).
+        Feature::Forecast(_) => match st {
+            Some(s) if domain == "weather" && supported(s) & 7 != 0 => Control::Forecast,
             _ => Control::None,
         },
         Feature::LockOpenDoor => match st {
