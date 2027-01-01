@@ -415,6 +415,7 @@ views:
               - sensor.house_energy
             days_to_show: 30
             stat_types: change
+            chart_type: bar
   - title: Climate
     path: climate
     icon: mdi:thermostat

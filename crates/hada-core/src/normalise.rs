@@ -394,12 +394,18 @@ pub fn card(c: &CardConfig) -> CardNode {
             .filter(|s| matches!(*s, "mean" | "min" | "max" | "state" | "sum" | "change"))
             .unwrap_or("mean")
             .to_string();
+            let chart = match c.extra.get("chart_type").and_then(|v| v.as_str()) {
+                Some("bar") => StatisticsChart::Bar,
+                Some("bar-stack") => StatisticsChart::BarStack,
+                _ => StatisticsChart::Line,
+            };
             (
                 CardKind::Statistics {
                     entities: card_entities(c),
                     days,
                     period,
                     stat,
+                    chart,
                 },
                 grid_opts(c, SECTION_COLUMNS, None),
             )
@@ -1802,6 +1808,7 @@ views:
       - type: statistics-graph
         entities: [sensor.e]
         period: week
+        chart_type: bar
       - type: picture-entity
         entity: camera.door
         show_state: false
@@ -1853,11 +1860,11 @@ views:
         );
         assert!(matches!(
             &cards[4].kind,
-            CardKind::Statistics { days: 2, period, stat, .. } if period == "hour" && stat == "max"
+            CardKind::Statistics { days: 2, period, stat, chart: StatisticsChart::Line, .. } if period == "hour" && stat == "max"
         ));
         assert!(matches!(
             &cards[5].kind,
-            CardKind::Statistics { days: 30, period, stat, .. } if period == "week" && stat == "mean"
+            CardKind::Statistics { days: 30, period, stat, chart: StatisticsChart::Bar, .. } if period == "week" && stat == "mean"
         ));
         match &cards[6].kind {
             CardKind::Picture {

@@ -119,6 +119,21 @@ A `name` may be a list of parts (`entity`, `device`, `area`, `floor`, text).
 Lists of texts are shown; with any other part hada shows the entity's own name.
 Done when each part is filled from the registries, as HA does.
 
+### P2.15 Say which options are ignored — todo
+
+An option hada does not know is dropped without a word, so a card can look
+wrong with nothing to tell why.
+- Done when: loading a dashboard logs one line per card that has such options,
+  naming the card's type, its title and the options, once per edit of the
+  dashboard; options that change nothing on a kiosk (hold and double-tap
+  actions, for example) are not listed.
+
+### P2.16 More of `statistics-graph` — todo
+
+Ignored today: `chart_type: line-stack` (drawn as plain lines), all but the
+first of `stat_types`, an entity's `color`, `min_y_axis`, `max_y_axis`,
+`fit_y_data`, `logarithmic_scale`, `hide_legend` and `unit`.
+
 ## P3: looks, custom cards and the rest
 
 ### P3.1 Themes — todo
