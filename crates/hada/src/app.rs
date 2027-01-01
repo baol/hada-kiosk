@@ -3970,8 +3970,8 @@ views:
             let app = f.app.borrow();
             let mut value = String::new();
             app.built.as_ref().unwrap().graphs[0].slot.update(|l| {
-                let line = l.plots.row_data(0).and_then(|p| p.lines.row_data(0));
-                value = line.map(|l| l.value.to_string()).unwrap_or_default();
+                let item = l.legend.row_data(0).and_then(|l| l.items.row_data(0));
+                value = item.map(|i| i.value.to_string()).unwrap_or_default();
             });
             value
         };
@@ -3984,6 +3984,51 @@ views:
         slint::platform::update_timers_and_animations();
         assert_eq!(value(), "3 W", "and are drawn together");
         assert_eq!(f.app.borrow().history["sensor.x"].len(), 3, "none is lost");
+    }
+
+    #[test]
+    fn only_the_legend_of_a_history_says_the_values() {
+        let f = fixture(
+            "
+views:
+  - cards:
+      - { type: statistics-graph, entities: [sensor.x, sensor.y], period: day, chart_type: bar }
+      - { type: history-graph, entities: [sensor.x, sensor.y] }
+",
+        );
+        for id in ["sensor.x", "sensor.y"] {
+            f.set_state(id, "1", json!({ "unit_of_measurement": "W" }));
+        }
+        let point = hada_core::history::StatPoint {
+            start: hada_core::timefmt::now_unix() - 86_400.0,
+            mean: Some(2.0),
+            ..Default::default()
+        };
+        let series = ["sensor.x", "sensor.y"].map(|id| (id.to_string(), vec![point.clone()]));
+        f.app.borrow_mut().handle(HaEvent::Statistics {
+            days: 30,
+            period: "day".into(),
+            series: series.into(),
+        });
+        std::thread::sleep(GRAPH_REDRAW);
+        slint::platform::update_timers_and_animations();
+        let legend = |i: usize| {
+            let app = f.app.borrow();
+            let mut items = Vec::new();
+            app.built.as_ref().unwrap().graphs[i].slot.update(|l| {
+                let of = l
+                    .legend
+                    .iter()
+                    .flat_map(|l| l.items.iter().collect::<Vec<_>>());
+                items = of
+                    .map(|i| (i.name.to_string(), i.value.to_string()))
+                    .collect();
+            });
+            items
+        };
+        let item = |name: &str, value: &str| (name.to_string(), value.to_string());
+        assert_eq!(legend(0), [item("x", ""), item("y", "")]);
+        assert_eq!(legend(1), [item("x", "1 W"), item("y", "1 W")]);
     }
 
     #[test]

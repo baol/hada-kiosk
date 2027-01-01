@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon, IconCircle, ToggleSwitch, ToggleBar, ValueSlider, GradientSlider, Tracks, IconButton, SelectChip, Card, CardTitle, LastTap } from "../widgets/widgets.slint";
-import { RowData, FeatureData, LeafCard, ClockData, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot, ForecastPlot, MarkdownLine } from "../types.slint";
+import { RowData, FeatureData, LeafCard, ClockData, CardData, ControlKind, SliderKind, ActionKind, MapMarker, WallTile, WallSearchAction, GraphPlot, GraphLegend, GraphLegendLine, ForecastPlot, MarkdownLine } from "../types.slint";
 
 // The option list of the select being chosen from (filled by Rust, drawn by AppWindow).
 export global Picker {
@@ -903,6 +903,37 @@ export component SensorCard inherits Card {
     }
 }
 
+component LegendItem inherits HorizontalLayout {
+    in property <GraphLegend> item;
+    spacing: 6px;
+    max-width: 260px;
+    Rectangle {
+        width: 14px;
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 7px;
+            border-width: 1.5px;
+            border-color: root.item.color;
+            background: root.item.fill;
+        }
+    }
+    Text {
+        text: root.item.name;
+        color: Theme.text;
+        font-size: Theme.font-s;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if root.item.value != "": Text {
+        text: root.item.value;
+        color: Theme.text-dim;
+        font-size: Theme.font-s;
+        vertical-alignment: center;
+    }
+}
+
 // history-graph / statistics-graph. Ticks and labels come from Rust, sized for
 // the width the card was built for; here x labels are thinned out further if
 // the card ends up narrower, so they never overlap.
@@ -938,29 +969,6 @@ export component GraphCard inherits Card {
         }
         for plot in root.card.plots: VerticalLayout {
             spacing: 4px;
-            // Legend: one line per series, its colour, name and value.
-            for line in plot.lines: HorizontalLayout {
-                spacing: 6px;
-                Rectangle {
-                    width: 12px;
-                    height: 12px;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 6px;
-                    background: line.color;
-                }
-                Text {
-                    text: line.name;
-                    color: Theme.text-dim;
-                    font-size: Theme.font-s;
-                    overflow: elide;
-                    horizontal-stretch: 1;
-                }
-                Text {
-                    text: line.value;
-                    color: Theme.text;
-                    font-size: Theme.font-s;
-                }
-            }
             // y axis title (the unit), above the y labels.
             Text {
                 text: plot.y-title;
@@ -1075,6 +1083,14 @@ export component GraphCard inherits Card {
             color: Theme.text-dim;
             font-size: 12px;
             horizontal-alignment: center;
+        }
+        // Legend: the series side by side under the graph, as in HA. Rust says
+        // what fits on a line (a FlexboxLayout here asks for too much height).
+        for line in root.card.legend: HorizontalLayout {
+            height: 20px;
+            spacing: 12px;
+            alignment: center;
+            for item in line.items: LegendItem { item: item; }
         }
     }
 }
