@@ -2121,6 +2121,7 @@ impl Builder<'_> {
                 days,
                 period,
                 stat,
+                chart,
             } => {
                 self.graph(
                     &mut leaf,
@@ -2130,6 +2131,7 @@ impl Builder<'_> {
                         days: *days,
                         period: period.clone(),
                         stat: stat.clone(),
+                        chart: *chart,
                     },
                 );
             }

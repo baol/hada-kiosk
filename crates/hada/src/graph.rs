@@ -8,7 +8,7 @@ use hada_core::chart::{self, Axis, Tone};
 use hada_core::domain;
 use hada_core::forecast_tile::{ForecastTile, Shown};
 use hada_core::history::{StatPoint, StateHistory};
-use hada_core::model::EntityRef;
+use hada_core::model::{EntityRef, StatisticsChart};
 use hada_core::state::{EntityState, StateStore};
 use hada_core::timefmt::{self, Locale};
 use hada_core::translations::Translations;
@@ -28,10 +28,10 @@ pub const TREND_HEIGHT: f32 = 42.0;
 /// Horizontal padding of a card (both sides).
 const CARD_PADDING: f32 = 24.0;
 
-/// Home Assistant's chart colours.
+/// Home Assistant's chart colours (`--color-1` … `--color-12`).
 const PALETTE: [u32; 12] = [
-    0x44739e, 0x984ea3, 0x00d2d5, 0xff7f00, 0xaf8d00, 0x7f80cd, 0xb3e900, 0xc42e60, 0xa65628,
-    0xf781bf, 0x8dd3c7, 0xbebada,
+    0x4269d0, 0xf4bd4a, 0xff725c, 0x6cc5b0, 0xa463f2, 0xff8ab7, 0x9c6b4e, 0x97bbf5, 0x01ab63,
+    0x094bad, 0xc99000, 0xd84f3e,
 ];
 
 #[derive(Clone)]
@@ -45,6 +45,7 @@ pub enum GraphSpec {
         days: u32,
         period: String,
         stat: String,
+        chart: StatisticsChart,
     },
     /// A sensor card's `graph: line`: one entity, compact, no timelines.
     Sensor { entity: EntityRef, hours: u32 },
@@ -386,6 +387,18 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
             None => groups.push((n.unit.clone(), vec![i])),
         }
     }
+    // Bars: of which period, and on each other?
+    let bars = match &g.spec {
+        GraphSpec::Statistics { period, chart, .. } => match chart {
+            StatisticsChart::Line => None,
+            StatisticsChart::Bar => Some((period.as_str(), false)),
+            StatisticsChart::BarStack => Some((period.as_str(), true)),
+        },
+        _ => None,
+    };
+    let series = |members: &[usize]| -> Vec<&[(f64, f64)]> {
+        members.iter().map(|&i| &*numeric[i].points).collect()
+    };
     let y_axes: Vec<Axis> = groups
         .iter()
         .map(|(_, members)| {
@@ -405,6 +418,13 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
                     }
                 }
                 a
+            } else if let Some((_, stacked)) = bars {
+                let (lo, hi) = if stacked {
+                    chart::stacked_range(&series(members))
+                } else {
+                    (lo, hi)
+                };
+                chart::bar_axis(lo, hi, chart::y_ticks_for(PLOT_HEIGHT))
             } else {
                 chart::value_axis(lo, hi, chart::y_ticks_for(PLOT_HEIGHT))
             }
@@ -426,20 +446,49 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
     let plot_height = if compact { SPARK_HEIGHT } else { PLOT_HEIGHT };
     let size = (f64::from(plot_width), f64::from(plot_height));
     let offset = |t: f64| timefmt::local_offset(t);
-    let x = chart::time_axis(start, now, plot_width, src.locale, &offset);
+    let (start, x) = match bars {
+        Some((period, _)) if !numeric.is_empty() => {
+            // As in HA: from the first period that has a value.
+            let points = numeric.iter().flat_map(|n| n.points.iter());
+            let mut starts: Vec<f64> = points.map(|p| p.0).collect();
+            starts.sort_by(f64::total_cmp);
+            starts.dedup();
+            let x = chart::bar_time_axis(&starts, period, plot_width, src.locale, &offset);
+            (starts[0], x)
+        }
+        _ => (
+            start,
+            chart::time_axis(start, now, plot_width, src.locale, &offset),
+        ),
+    };
 
     let mut plots = Vec::new();
     let mut color_index = 0;
     for ((unit, members), y) in groups.iter().zip(&y_axes) {
+        let paths = match bars {
+            Some((period, stacked)) => {
+                chart::bar_paths(&series(members), &x, y, period, stacked, size)
+            }
+            None => members
+                .iter()
+                .map(|&i| chart::line_path(&numeric[i].points, &x, y, history, size))
+                .collect(),
+        };
         let lines: Vec<GraphLine> = members
             .iter()
-            .map(|&i| {
+            .zip(paths)
+            .map(|(&i, path)| {
                 let n = &numeric[i];
                 let c = color(PALETTE[color_index % PALETTE.len()]);
                 color_index += 1;
                 GraphLine {
-                    commands: chart::line_path(&n.points, &x, y, history, size).into(),
+                    commands: path.into(),
                     color: c,
+                    fill: if bars.is_some() {
+                        c.with_alpha(0.5)
+                    } else {
+                        Color::default()
+                    },
                     name: n.name.as_str().into(),
                     value: n.value.as_str().into(),
                 }

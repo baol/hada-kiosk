@@ -95,6 +95,13 @@ pub fn value_axis(min: f64, max: f64, max_ticks: usize) -> Axis {
     Axis { lo, hi, ticks }
 }
 
+/// A value axis for bars: as [`value_axis`], and always with 0, where bars stand.
+pub fn bar_axis(min: f64, max: f64, max_ticks: usize) -> Axis {
+    let (min, max) = (min.min(0.0), max.max(0.0));
+    let max = if max - min < 1e-9 { 1.0 } else { max };
+    value_axis(min, max, max_ticks)
+}
+
 /// A compact value axis: two ticks, at exactly the lowest and highest value,
 /// with enough decimals to tell them apart (the sensor card's small graph).
 pub fn tight_axis(min: f64, max: f64) -> Axis {
@@ -245,6 +252,154 @@ pub fn time_axis(
         hi: end,
         ticks,
     }
+}
+
+/// Seconds of a statistics `period` (a month: 30 days).
+fn period_seconds(period: &str) -> f64 {
+    match period {
+        "5minute" => 300.0,
+        "hour" => 3600.0,
+        "week" => 7.0 * 86_400.0,
+        "month" => 30.0 * 86_400.0,
+        _ => 86_400.0,
+    }
+}
+
+/// From a period's start to the middle of its bars. As in HA: bars of a day or
+/// more stand at its start, where the date is; shorter ones in its middle.
+fn bar_shift(period: &str) -> f64 {
+    match period {
+        "5minute" | "hour" => period_seconds(period) / 2.0,
+        _ => 0.0,
+    }
+}
+
+/// The time axis of a bar graph, with room for the bars of every period that
+/// starts at one of `starts` (oldest first). Periods of a day or more are
+/// labelled under their bars, as many as fit; shorter ones as in [`time_axis`].
+pub fn bar_time_axis(
+    starts: &[f64],
+    period: &str,
+    width: f32,
+    locale: &Locale,
+    offset: &dyn Fn(f64) -> i64,
+) -> Axis {
+    let half = period_seconds(period) / 2.0;
+    let first = starts.first().copied().unwrap_or(0.0);
+    let last = starts.last().copied().unwrap_or(first);
+    let shift = bar_shift(period);
+    let (lo, hi) = (first + shift - half, last + shift + half);
+    if shift > 0.0 {
+        return time_axis(lo, hi, width, locale, offset);
+    }
+    let fits = ((width / (6.0 * CHAR_WIDTH + LABEL_GAP)).floor() as usize).max(1);
+    let ticks = starts
+        .iter()
+        .step_by(starts.len().div_ceil(fits).max(1))
+        .map(|&t| {
+            let day = WallClock::from_unix(t, offset(t));
+            Tick {
+                pos: ((t - lo) / (hi - lo)) as f32,
+                label: if period == "month" {
+                    locale.months_short[(day.month.clamp(1, 12) - 1) as usize].to_string()
+                } else {
+                    short_date(locale, &day)
+                },
+            }
+        })
+        .collect();
+    Axis { lo, hi, ticks }
+}
+
+/// Bars of one time on each other: those above 0 upwards, those below downwards.
+#[derive(Default)]
+struct Stacks(std::collections::HashMap<u64, (f64, f64)>);
+
+impl Stacks {
+    /// Adds `v` at time `t`; returns where its bar starts and ends.
+    fn add(&mut self, t: f64, v: f64) -> (f64, f64) {
+        let (below, above) = self.0.entry(t.to_bits()).or_default();
+        let side = if v < 0.0 { below } else { above };
+        let from = *side;
+        *side += v;
+        (from, *side)
+    }
+}
+
+/// The lowest and highest end of stacked bars.
+pub fn stacked_range(series: &[&[(f64, f64)]]) -> (f64, f64) {
+    let mut stacks = Stacks::default();
+    let points = series.iter().flat_map(|s| s.iter());
+    points
+        .filter(|p| p.1.is_finite())
+        .map(|&(t, v)| stacks.add(t, v).1)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        })
+}
+
+/// Line width of a bar's outline (px), drawn inside the bar.
+pub const BAR_STROKE: f64 = 1.5;
+
+/// The bars of each series, as one SVG path per series in a box `size` (width,
+/// height): those of a period side by side, or on each other if `stacked`. A
+/// NaN value has no bar; 0 is a line on the axis.
+pub fn bar_paths(
+    series: &[&[(f64, f64)]],
+    x: &Axis,
+    y: &Axis,
+    period: &str,
+    stacked: bool,
+    size: (f64, f64),
+) -> Vec<String> {
+    use std::fmt::Write;
+    let (bw, bh) = size;
+    let px = bw / (x.hi - x.lo);
+    let sy = |v: f64| bh - ((v - y.lo) / (y.hi - y.lo) * bh).clamp(0.0, bh);
+    // A fifth of the period stays free between its bars and the next ones.
+    let group = period_seconds(period) * px * 0.8;
+    let lanes = if stacked { 1 } else { series.len().max(1) };
+    let lane = group / lanes as f64;
+    // Bars too thin for a gap and an outline still show their colour.
+    let gap = if lane > 4.0 { lane * 0.12 } else { 0.0 };
+    let inset = (gap / 2.0 + BAR_STROKE / 2.0)
+        .min(lane / 2.0 - 0.1)
+        .max(0.0);
+    let mut stacks = Stacks::default();
+    series
+        .iter()
+        .enumerate()
+        .map(|(i, points)| {
+            let mut out = String::new();
+            let column = if stacked { 0 } else { i };
+            for &(t, v) in points.iter().filter(|p| p.1.is_finite()) {
+                let middle = (t + bar_shift(period) - x.lo) * px;
+                let left = middle - group / 2.0 + column as f64 * lane + inset;
+                let right = left + lane - 2.0 * inset;
+                let (from, to) = if stacked { stacks.add(t, v) } else { (0.0, v) };
+                let (from, to) = (sy(from), sy(to));
+                let height = (from - to).abs();
+                if height <= BAR_STROKE {
+                    let _ = write!(out, "M{left:.1} {from:.1} L{right:.1} {from:.1} ");
+                    continue;
+                }
+                let end = to + (from - to).signum() * BAR_STROKE / 2.0;
+                let r = if stacked { 0.0 } else { 4.0f64 }
+                    .min((right - left) / 2.0)
+                    .min((from - end).abs());
+                let shoulder = end + (from - end).signum() * r;
+                let (l, rr) = (left + r, right - r);
+                let _ = write!(
+                    out,
+                    "M{left:.1} {from:.1} L{left:.1} {shoulder:.1} \
+                     Q{left:.1} {end:.1} {l:.1} {end:.1} L{rr:.1} {end:.1} \
+                     Q{right:.1} {end:.1} {right:.1} {shoulder:.1} \
+                     L{right:.1} {from:.1} Z "
+                );
+            }
+            out.trim_end().to_string()
+        })
+        .collect()
 }
 
 /// "5 dic" / "Dec 5"
@@ -773,6 +928,75 @@ mod tests {
         let r = reduce(&many, &x, 800.0);
         assert!(r.len() < 2000);
         assert!(r.iter().any(|p| p.1 == 99.0));
+    }
+
+    #[test]
+    fn bar_axes_keep_the_zero_line() {
+        assert_eq!(
+            labels(&bar_axis(4.0, 9.0, 6)),
+            ["0", "2", "4", "6", "8", "10"]
+        );
+        assert_eq!(labels(&bar_axis(-3.0, -1.0, 5)), ["-3", "-2", "-1", "0"]);
+        // Nothing used yet: bars of 0 stand at the bottom.
+        assert_eq!(bar_axis(0.0, 0.0, 3).lo, 0.0);
+    }
+
+    #[test]
+    fn bars_of_a_period_stand_side_by_side_around_its_start() {
+        let day = 86_400.0;
+        let it = Locale::for_language("it");
+        let starts = [10.0 * day, 11.0 * day];
+        let x = bar_time_axis(&starts, "day", 200.0, it, &|_| 0);
+        assert_eq!((x.lo, x.hi), (9.5 * day, 11.5 * day));
+        assert_eq!(labels(&x), ["11 gen", "12 gen"]);
+        assert_eq!(x.ticks[0].pos, 0.25);
+        let y = bar_axis(0.0, 10.0, 3);
+        let a = [(10.0 * day, 10.0), (11.0 * day, 0.0)];
+        let b = [(10.0 * day, 5.0), (11.0 * day, f64::NAN)];
+        let paths = bar_paths(&[&a, &b], &x, &y, "day", false, (200.0, 100.0));
+        // A day is 100 px wide and its bars take 80 of them, around the tick at 50.
+        let first = numbers(&paths[0]);
+        assert!(first[0] >= 10.0 && first[0] < 14.0, "{}", paths[0]);
+        let second = numbers(&paths[1]);
+        assert!(second[0] > 50.0 && second[0] < 54.0, "{}", paths[1]);
+        // Up to the value; no bar without one, and a line on the axis for 0.
+        assert_eq!(paths[0].matches('M').count(), 2);
+        assert_eq!(paths[1].matches('M').count(), 1);
+        assert!(paths[0].ends_with("100.0"), "{}", paths[0]);
+    }
+
+    #[test]
+    fn stacked_bars_stand_on_each_other() {
+        let x = Axis {
+            lo: 0.0,
+            hi: 3600.0,
+            ticks: vec![],
+        };
+        let y = bar_axis(0.0, 10.0, 3);
+        let (a, b, c) = ([(0.0, 4.0)], [(0.0, 6.0)], [(0.0, -1.0)]);
+        assert_eq!(stacked_range(&[&a, &b, &c]), (-1.0, 10.0));
+        let p = bar_paths(&[&a, &b], &x, &y, "hour", true, (100.0, 100.0));
+        let ys = |p: &str| -> Vec<f64> { numbers(p).chunks(2).map(|c| c[1]).collect() };
+        let span = |v: Vec<f64>| {
+            (
+                v.iter().copied().fold(f64::MAX, f64::min),
+                v.iter().copied().fold(0.0, f64::max),
+            )
+        };
+        let (top, bottom) = span(ys(&p[0]));
+        assert!((top - 60.0).abs() < 1.0 && (bottom - 100.0).abs() < 1.0);
+        let (top, bottom) = span(ys(&p[1]));
+        assert!(top.abs() < 1.0 && (bottom - 60.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn bar_dates_are_thinned_to_fit_and_months_are_named() {
+        let starts: Vec<f64> = (0..30).map(|d| f64::from(d) * 86_400.0).collect();
+        let x = bar_time_axis(&starts, "day", 320.0, Locale::for_language("en"), &|_| 0);
+        assert!((3..=6).contains(&x.ticks.len()), "{}", x.ticks.len());
+        let months = [0.0, 31.0 * 86_400.0];
+        let x = bar_time_axis(&months, "month", 320.0, Locale::for_language("en"), &|_| 0);
+        assert_eq!(labels(&x), ["Jan", "Feb"]);
     }
 
     /// Points of a path "M x y L x y Q cx cy x y …".

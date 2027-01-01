@@ -169,10 +169,11 @@ export struct GraphTick {
     label: string,
 }
 
-// A line of a graph: SVG path commands in a 1000 × 1000 box stretched over the plot.
+// A series of a graph: SVG path commands of its line or bars, in px of the plot.
 export struct GraphLine {
     commands: string,
     color: color,
+    fill: color,            // bars; transparent for a line
     name: string,
     value: string,          // current / last value, for the legend
 }

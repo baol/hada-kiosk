@@ -298,6 +298,7 @@ pub enum CardKind {
         period: String,
         /// Which statistic is drawn: `mean`, `min`, `max`, `state`, `sum` or `change`.
         stat: String,
+        chart: StatisticsChart,
     },
     /// `picture` card: an image from a URL or an `image_entity`'s picture.
     Picture {
@@ -323,6 +324,17 @@ pub enum CardKind {
     Unsupported {
         entities: Vec<EntityRef>,
     },
+}
+
+/// How a `statistics-graph` draws its values (`chart_type`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatisticsChart {
+    #[default]
+    Line,
+    /// Side by side.
+    Bar,
+    /// On each other.
+    BarStack,
 }
 
 /// The bar along the bottom of a picture card.

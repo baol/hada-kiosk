@@ -1005,7 +1005,8 @@ export component GraphCard inherits Card {
                     height: root.plot-h;
                     viewbox-x: 0; viewbox-y: 0; viewbox-width: max(1, root.card.max); viewbox-height: root.plot-h / 1px;
                     stroke: line.color;
-                    stroke-width: 2px;
+                    fill: line.fill;
+                    stroke-width: line.fill.to-hsv().alpha > 0 ? 1.5px : 2px;
                     commands: line.commands != "" ? line.commands : "M 0 0";
                     visible: line.commands != "";
                 }
