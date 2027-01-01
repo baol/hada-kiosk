@@ -408,7 +408,7 @@ fn deliver(result: PrefsResult) {
 /// connected, and to `hada.log` in the data folder, which outlives a locked phone
 /// or a lost connection (the previous run's log is kept as `hada.log.1`). Copy it
 /// with `xcrun devicectl device copy from --domain-type appDataContainer
-/// --domain-identifier io.github.baol.hada --source "Library/Application Support/hada/hada.log"`.
+/// --domain-identifier com.rattonero.hada --source "Library/Application Support/hada/hada.log"`.
 fn init_logging(data_dir: &std::path::Path) {
     use tracing_subscriber::fmt::writer::MakeWriterExt;
     let _ = std::fs::create_dir_all(data_dir);

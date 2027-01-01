@@ -104,7 +104,7 @@ sudo apt install libfontconfig-dev libinput-dev libudev-dev libxkbcommon-dev lib
 cargo run --release -- --url http://homeassistant.local:8123 --token-file ha-token
 ```
 
-`cargo test --workspace --features screenshot` runs the tests; `scripts/screenshots.sh` renders the demo dashboard without a display; `scripts/build-apk.sh` builds the Android app (needs the Android SDK and a JDK 17+, no Gradle). `cargo run -p hada-ios --target aarch64-apple-ios` builds, signs and starts the iOS app on a connected iPhone (needs Xcode and a provisioning profile for `io.github.baol.hada`; `--target aarch64-apple-ios-sim` for the simulator). Issues and pull requests are welcome.
+`cargo test --workspace --features screenshot` runs the tests; `scripts/screenshots.sh` renders the demo dashboard without a display; `scripts/build-apk.sh` builds the Android app (needs the Android SDK and a JDK 17+, no Gradle). `cargo run -p hada-ios --target aarch64-apple-ios` builds, signs and starts the iOS app on a connected iPhone (needs Xcode and a provisioning profile for `com.rattonero.hada`; `--target aarch64-apple-ios-sim` for the simulator). Issues and pull requests are welcome.
 
 ## License
 
