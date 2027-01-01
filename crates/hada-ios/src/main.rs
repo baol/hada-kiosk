@@ -12,7 +12,7 @@
 //! console attached.
 
 /// Bundle identifier and the scene delegate class named in Info.plist.
-const BUNDLE_ID: &str = "io.github.baol.hada";
+const BUNDLE_ID: &str = "com.rattonero.hada";
 #[allow(dead_code)]
 const SCENE_DELEGATE: &str = "HadaSceneDelegate";
 
