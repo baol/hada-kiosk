@@ -38,6 +38,34 @@ impl Axis {
     }
 }
 
+/// Width of a legend's item without its text, and the space between two items,
+/// as in the UI.
+const LEGEND_MARK: f32 = 20.0;
+const LEGEND_GAP: f32 = 12.0;
+/// Widest legend item: longer names are cut, as in HA.
+pub const LEGEND_ITEM: f32 = 260.0;
+
+/// How many items stand on each line of a legend `width` px wide, given the
+/// characters of each item (name and value).
+pub fn legend_lines(chars: impl IntoIterator<Item = usize>, width: f32) -> Vec<usize> {
+    let mut lines = Vec::new();
+    let mut used = 0.0;
+    for n in chars {
+        let item = (LEGEND_MARK + n as f32 * CHAR_WIDTH).min(LEGEND_ITEM);
+        match lines.last_mut() {
+            Some(line) if used + LEGEND_GAP + item <= width => {
+                *line += 1;
+                used += LEGEND_GAP + item;
+            }
+            _ => {
+                lines.push(1);
+                used = item;
+            }
+        }
+    }
+    lines
+}
+
 /// A value axis covering `min..=max` with round steps (1, 2 or 5 × 10ⁿ) and at
 /// most `max_ticks` ticks, all labelled with as many decimals as the step needs.
 pub fn value_axis(min: f64, max: f64, max_ticks: usize) -> Axis {
@@ -928,6 +956,16 @@ mod tests {
         let r = reduce(&many, &x, 800.0);
         assert!(r.len() < 2000);
         assert!(r.iter().any(|p| p.1 == 99.0));
+    }
+
+    #[test]
+    fn legends_fill_their_lines() {
+        assert_eq!(legend_lines([5, 5, 5], 400.0), [3]);
+        // 20 + 10 × 7 px each, and 12 between them.
+        assert_eq!(legend_lines([10, 10, 10, 10, 10], 200.0), [2, 2, 1]);
+        // Even what is too wide gets a line.
+        assert_eq!(legend_lines([90, 3], 100.0), [1, 1]);
+        assert!(legend_lines([], 100.0).is_empty());
     }
 
     #[test]

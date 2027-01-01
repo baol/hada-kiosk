@@ -2,7 +2,10 @@
 //! live states) or long-term statistics, drawn with `hada_core::chart`.
 
 use crate::build_ui::{display_name, CardSlot};
-use crate::{FeatureData, GraphLine, GraphPlot, GraphSegment, GraphTick, GraphTimeline, LeafCard};
+use crate::{
+    FeatureData, GraphLegend, GraphLegendLine, GraphLine, GraphPlot, GraphSegment, GraphTick,
+    GraphTimeline, LeafCard,
+};
 use crate::{ForecastBar, ForecastLabel, ForecastPlot};
 use hada_core::chart::{self, Axis, Tone};
 use hada_core::domain;
@@ -357,23 +360,12 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
                 if points.is_empty() {
                     continue;
                 }
-                let value = points
-                    .iter()
-                    .rev()
-                    .find(|p| p.1.is_finite())
-                    .map(|p| {
-                        let n = domain::format_number(&format!("{:.2}", p.1));
-                        match &unit {
-                            Some(u) => format!("{n} {u}"),
-                            None => n,
-                        }
-                    })
-                    .unwrap_or_default();
                 numeric.push(Numeric {
                     name,
                     unit,
                     points,
-                    value,
+                    // As in HA: only a history says the current value.
+                    value: String::new(),
                 });
             }
         }
@@ -463,7 +455,7 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
     };
 
     let mut plots = Vec::new();
-    let mut color_index = 0;
+    let mut legend = Vec::new();
     for ((unit, members), y) in groups.iter().zip(&y_axes) {
         let paths = match bars {
             Some((period, stacked)) => {
@@ -479,18 +471,22 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
             .zip(paths)
             .map(|(&i, path)| {
                 let n = &numeric[i];
-                let c = color(PALETTE[color_index % PALETTE.len()]);
-                color_index += 1;
+                let c = color(PALETTE[legend.len() % PALETTE.len()]);
+                let fill = if bars.is_some() {
+                    c.with_alpha(0.5)
+                } else {
+                    Color::default()
+                };
+                legend.push(GraphLegend {
+                    color: c,
+                    fill: if bars.is_some() { fill } else { c },
+                    name: n.name.as_str().into(),
+                    value: n.value.as_str().into(),
+                });
                 GraphLine {
                     commands: path.into(),
                     color: c,
-                    fill: if bars.is_some() {
-                        c.with_alpha(0.5)
-                    } else {
-                        Color::default()
-                    },
-                    name: n.name.as_str().into(),
-                    value: n.value.as_str().into(),
+                    fill,
                 }
             })
             .collect();
@@ -554,6 +550,15 @@ pub fn fill(leaf: &mut LeafCard, g: &GraphRef, src: &Sources<'_>) {
         chart::time_title(start, now, src.locale, &offset).into()
     };
     leaf.plots = ModelRc::new(VecModel::from(plots));
+    let chars = legend.iter().map(|i| {
+        let value = i.value.chars().count();
+        i.name.chars().count() + if value > 0 { value + 1 } else { 0 }
+    });
+    let lines = chart::legend_lines(chars, gutter + plot_width);
+    let mut legend = legend.into_iter();
+    leaf.legend = model(lines.into_iter().map(|n| GraphLegendLine {
+        items: model(legend.by_ref().take(n).collect::<Vec<_>>().into_iter()),
+    }));
     leaf.timelines = ModelRc::new(VecModel::from(timelines));
     leaf.detail = if empty {
         src.locale.loading.into()

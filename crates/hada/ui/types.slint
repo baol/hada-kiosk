@@ -174,8 +174,18 @@ export struct GraphLine {
     commands: string,
     color: color,
     fill: color,            // bars; transparent for a line
+}
+
+// A series in a graph's legend.
+export struct GraphLegend {
+    color: color,
+    fill: color,
     name: string,
-    value: string,          // current / last value, for the legend
+    value: string,          // current value (history only)
+}
+
+export struct GraphLegendLine {
+    items: [GraphLegend],
 }
 
 // One plot of a graph card: the lines sharing a unit, with their y axis.
@@ -285,6 +295,7 @@ export struct LeafCard {
     grid-rowspan: int,
     // graph
     plots: [GraphPlot],
+    legend: [GraphLegendLine],
     timelines: [GraphTimeline],
     x-ticks: [GraphTick],
     x-title: string,
