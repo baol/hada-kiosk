@@ -113,6 +113,12 @@ hada writes times with 24 hours everywhere; only a clock card's own
 `time_format` changes that. HA follows the time format of the user's profile.
 - Done when: clocks, calendars, forecasts and graphs follow the profile.
 
+### P2.14 Names made of parts — todo
+
+A `name` may be a list of parts (`entity`, `device`, `area`, `floor`, text).
+Lists of texts are shown; with any other part hada shows the entity's own name.
+Done when each part is filled from the registries, as HA does.
+
 ## P3: looks, custom cards and the rest
 
 ### P3.1 Themes — todo

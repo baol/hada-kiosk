@@ -4,9 +4,12 @@
 //! websocket command and for a YAML file exported from Home Assistant. Every
 //! field is optional so unknown or partial configs still load; card specific
 //! keys live in one flat [`CardConfig`] struct and are interpreted by
-//! [`crate::normalise`] based on `type`.
+//! [`crate::normalise`] based on `type`. An item of a list that cannot be read
+//! (a card, a badge, ...) is logged and left out, or kept without its options: it
+//! never costs the rest of the dashboard.
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::fmt;
 
@@ -14,6 +17,7 @@ use std::fmt;
 #[serde(default)]
 pub struct LovelaceConfig {
     pub title: Option<String>,
+    #[serde(deserialize_with = "items")]
     pub views: Vec<ViewConfig>,
 }
 
@@ -28,8 +32,11 @@ pub struct ViewConfig {
     pub view_type: Option<String>,
     pub subview: bool,
     pub back_path: Option<String>,
+    #[serde(deserialize_with = "items")]
     pub badges: Vec<BadgeConfig>,
+    #[serde(deserialize_with = "items")]
     pub cards: Vec<CardConfig>,
+    #[serde(deserialize_with = "items")]
     pub sections: Vec<SectionConfig>,
     pub max_columns: Option<u32>,
     pub dense_section_placement: bool,
@@ -49,6 +56,7 @@ pub struct BadgeObject {
     #[serde(rename = "type")]
     pub badge_type: Option<String>,
     pub entity: Option<String>,
+    #[serde(deserialize_with = "name")]
     pub name: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
@@ -65,6 +73,7 @@ pub struct SectionConfig {
     #[serde(rename = "type")]
     pub section_type: Option<String>,
     pub title: Option<String>,
+    #[serde(deserialize_with = "items")]
     pub cards: Vec<CardConfig>,
     pub column_span: Option<u32>,
     pub visibility: Option<Value>,
@@ -78,12 +87,16 @@ pub struct CardConfig {
     #[serde(rename = "type")]
     pub card_type: String,
     pub entity: Option<String>,
+    #[serde(deserialize_with = "items")]
     pub entities: Vec<EntityRowConfig>,
     pub title: Option<String>,
+    #[serde(deserialize_with = "name")]
     pub name: Option<String>,
     pub icon: Option<String>,
+    #[serde(deserialize_with = "items")]
     pub features: Vec<FeatureConfig>,
     pub features_position: Option<String>,
+    #[serde(deserialize_with = "items")]
     pub cards: Vec<CardConfig>,
     pub columns: Option<u32>,
     pub square: Option<bool>,
@@ -138,6 +151,7 @@ pub struct EntityRowObject {
     #[serde(rename = "type")]
     pub row_type: Option<String>,
     pub entity: Option<String>,
+    #[serde(deserialize_with = "name")]
     pub name: Option<String>,
     pub icon: Option<String>,
     pub action_name: Option<String>,
@@ -147,6 +161,7 @@ pub struct EntityRowObject {
     pub prefix: Option<String>,
     pub suffix: Option<String>,
     pub url: Option<String>,
+    #[serde(deserialize_with = "items")]
     pub entities: Vec<EntityRowConfig>,
     pub row: Option<Box<EntityRowObject>>,
     pub show_name: Option<bool>,
@@ -231,6 +246,135 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
+/// An item of a dashboard's lists.
+trait Item: Sized {
+    /// What the item is called in the log.
+    const KIND: &'static str;
+
+    fn read(v: Value) -> Result<Self, serde_json::Error>;
+
+    /// What to show for an item that cannot be read; `None` leaves it out.
+    fn instead(_: &Value) -> Option<Self> {
+        None
+    }
+}
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key)?.as_str().map(str::to_owned)
+}
+
+/// Reads a string as a bare entity id and anything else as an object, so an
+/// error names what is wrong in the object.
+fn id_or_object<T, O: DeserializeOwned>(
+    v: Value,
+    id: fn(String) -> T,
+    object: fn(Box<O>) -> T,
+) -> Result<T, serde_json::Error> {
+    match v {
+        Value::String(s) => Ok(id(s)),
+        v => serde_json::from_value(v).map(object),
+    }
+}
+
+impl Item for ViewConfig {
+    const KIND: &'static str = "view";
+
+    fn read(v: Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(v)
+    }
+
+    /// Keeps its place: a view without a path is found by its number.
+    fn instead(v: &Value) -> Option<Self> {
+        Some(Self {
+            title: text(v, "title"),
+            path: text(v, "path"),
+            icon: text(v, "icon"),
+            ..Self::default()
+        })
+    }
+}
+
+impl Item for SectionConfig {
+    const KIND: &'static str = "section";
+
+    fn read(v: Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(v)
+    }
+}
+
+impl Item for CardConfig {
+    const KIND: &'static str = "card";
+
+    fn read(v: Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(v)
+    }
+
+    fn instead(v: &Value) -> Option<Self> {
+        Some(Self {
+            card_type: text(v, "type")?,
+            entity: text(v, "entity"),
+            ..Self::default()
+        })
+    }
+}
+
+impl Item for BadgeConfig {
+    const KIND: &'static str = "badge";
+
+    fn read(v: Value) -> Result<Self, serde_json::Error> {
+        id_or_object(v, Self::Id, Self::Object)
+    }
+}
+
+impl Item for EntityRowConfig {
+    const KIND: &'static str = "entity row";
+
+    fn read(v: Value) -> Result<Self, serde_json::Error> {
+        id_or_object(v, Self::Id, Self::Row)
+    }
+}
+
+impl Item for FeatureConfig {
+    const KIND: &'static str = "feature";
+
+    fn read(v: Value) -> Result<Self, serde_json::Error> {
+        serde_json::from_value(v)
+    }
+}
+
+/// A list whose unreadable items are logged and replaced or left out.
+fn items<'de, D: Deserializer<'de>, T: Item>(d: D) -> Result<Vec<T>, D::Error> {
+    let list = Option::<Vec<Value>>::deserialize(d)?.unwrap_or_default();
+    Ok(list
+        .into_iter()
+        .filter_map(|v| {
+            let of_type = text(&v, "type").unwrap_or_default();
+            let instead = T::instead(&v);
+            T::read(v)
+                .inspect_err(|e| {
+                    tracing::warn!("{} {of_type:?} cannot be read: {e}", T::KIND);
+                })
+                .ok()
+                .or(instead)
+        })
+        .collect())
+}
+
+/// A `name`: a text, or one part or a list of them.
+/// Parts other than texts need the registries: the entity's own name is shown.
+fn name<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let parts = match Value::deserialize(d)? {
+        Value::String(s) => return Ok(Some(s)),
+        Value::Array(parts) => parts,
+        part => vec![part],
+    };
+    let texts: Option<Vec<String>> = parts
+        .iter()
+        .map(|p| text(p, "text").filter(|_| p["type"] == "text"))
+        .collect();
+    Ok(texts.filter(|t| !t.is_empty()).map(|t| t.join(" ")))
+}
+
 impl LovelaceConfig {
     pub fn from_yaml_str(s: &str) -> Result<Self, LoadError> {
         serde_yaml_ng::from_str(s).map_err(LoadError::Yaml)
@@ -286,5 +430,74 @@ mod tests {
         let card = &cfg.views[0].cards[0];
         assert_eq!(card.features[0].feature_type, "toggle");
         assert!(card.extra.contains_key("unknown_key"));
+    }
+
+    fn load(v: Value) -> LovelaceConfig {
+        // As the websocket session does: from the text Home Assistant sent.
+        serde_json::from_str(&v.to_string()).unwrap()
+    }
+
+    #[test]
+    fn names_may_be_made_of_parts() {
+        let cfg = load(serde_json::json!({"views": [{
+        "badges": [
+            {"type": "entity", "entity": "sensor.a", "name": {"type": "text", "text": "Outside"}},
+            {"type": "entity", "entity": "sensor.a", "name": [
+                {"type": "text", "text": "Outside"}, {"type": "text", "text": "air"}]},
+            {"type": "entity", "entity": "sensor.a", "name": [{"type": "area"}, {"type": "entity"}]},
+        ],
+        "cards": [
+            {"type": "tile", "entity": "light.a", "name": [{"type": "text", "text": "Lamp"}]},
+            {"type": "entities", "entities": [
+                {"entity": "light.a", "name": {"type": "text", "text": "Lamp"}}]},
+        ]}]}));
+        let names: Vec<_> = cfg.views[0]
+            .badges
+            .iter()
+            .map(|b| match b {
+                BadgeConfig::Object(o) => o.name.as_deref(),
+                BadgeConfig::Id(id) => panic!("expected an object, got {id}"),
+            })
+            .collect();
+        // Parts that need the registries: no name, so the entity's own is shown.
+        assert_eq!(names, [Some("Outside"), Some("Outside air"), None]);
+        let cards = &cfg.views[0].cards;
+        assert_eq!(cards[0].name.as_deref(), Some("Lamp"));
+        match &cards[1].entities[0] {
+            EntityRowConfig::Row(r) => assert_eq!(r.name.as_deref(), Some("Lamp")),
+            other => panic!("expected row object, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unreadable_item_leaves_the_rest_of_the_dashboard() {
+        let cfg = load(serde_json::json!({"views": [
+            {"path": "a", "badges": [
+                "sensor.a",
+                {"type": "entity", "entity": "sensor.b", "show_name": {"odd": 1}},
+                null,
+                {"type": "entity", "entity": "sensor.c"}],
+             "cards": [
+                {"type": "tile", "entity": "light.a", "vertical": "odd"},
+                {"type": "tile", "entity": "light.b"},
+                {"type": "entities", "entities": [{"entity": "light.c", "icon": 5}, "light.d"]},
+                {"type": "tile", "entity": "light.e", "features": [{"type": 3}, {"type": "toggle"}]}]},
+            {"path": "b", "badges": null, "type": "sections", "sections": [
+                {"cards": [{"type": "grid", "cards": [{"type": "tile", "columns": -1}]}]},
+                {"title": ["odd"], "cards": []},
+                {"title": "Last", "cards": []}]}]}));
+        let a = &cfg.views[0];
+        assert_eq!(a.badges.len(), 2);
+        // A card keeps its place, its type and its entity.
+        assert_eq!(a.cards.len(), 4);
+        assert_eq!(a.cards[0].card_type, "tile");
+        assert_eq!(a.cards[0].entity.as_deref(), Some("light.a"));
+        assert_eq!(a.cards[0].vertical, None);
+        assert_eq!(a.cards[2].entities.len(), 1);
+        assert_eq!(a.cards[3].features.len(), 1);
+        let b = &cfg.views[1];
+        assert_eq!(b.sections.len(), 2);
+        assert_eq!(b.sections[0].cards[0].cards[0].card_type, "tile");
+        assert_eq!(b.sections[1].title.as_deref(), Some("Last"));
     }
 }
